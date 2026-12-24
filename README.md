@@ -1,0 +1,14 @@
+# Kindle plugins
+
+Update files for a small set of KOReader plugins. The updater plugin reads
+this page by itself, so there is nothing to download here by hand.
+
+- `testing.txt`: the version being tried out
+- `stable.txt`: the version everyone gets
+- `zips/`: the plugins, as source code
+
+Each update is signed, and the updater refuses anything that isn't.
+
+The zips include a modified copy of
+[Reading Insights](https://github.com/peterboda236/readinginsights.koplugin)
+(GPL-3.0; its license is inside).
