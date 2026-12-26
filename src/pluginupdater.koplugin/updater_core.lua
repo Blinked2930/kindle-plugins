@@ -5,6 +5,7 @@ checking the download, and swapping plugin folders with a way back.
 Folders used, all beside the plugins folder and never inside it:
   pluginupdater/staging    the new version while it is unpacked and checked
   pluginupdater/previous   the version before the last update, for undo
+  pluginupdater/undone     what an undo or a changed choice replaces, until it is done
   pluginupdater/journal    exists only while folders are being swapped
 ]]
 local lfs = require("libs/libkoreader-lfs")
@@ -208,6 +209,7 @@ function Core:recover()
     if not exists(self:path("journal")) then return false end
     local j = readData(self:path("journal"))
     if not j or type(j.steps) ~= "table" or not ((j.keep == "previous" and j.from == "staging")
+                or (j.keep == "undone" and j.from == "staging")
                 or (j.keep == "undone" and j.from == "previous")) then
         os.remove(self:path("journal"))
         return false
@@ -258,20 +260,71 @@ function Core:_swap(names, from, keep, remove)
     return true
 end
 
---- Installs a staged update. Plugins the owner has deleted stay deleted.
-function Core:apply(notice)
-    local before = self:installed()
-    local was_in_pack = {}
-    for _, name in ipairs(before.plugins) do was_in_pack[name] = true end
-    local names, added = {}, {}
+--- What a staged plugin calls itself: { title = string, about = string }
+function Core:describe(name)
+    local info = { title = name:gsub("%.koplugin$", ""), about = "" }
+    local ok, meta = pcall(dofile, self:path("staging", name, "_meta.lua"))
+    if ok and type(meta) == "table" then
+        if type(meta.fullname) == "string" then info.title = meta.fullname end
+        if type(meta.description) == "string" then info.about = meta.description end
+    end
+    return info
+end
+
+function Core:isInstalled(name)
+    return exists(self.plugins_dir .. "/" .. name)
+end
+
+--- Plugins this notice offers that the installed version didn't know about.
+function Core:newPlugins(notice)
+    local known, new = {}, {}
+    for _, name in ipairs(self:installed().plugins) do known[name] = true end
     for _, name in ipairs(notice.plugins) do
-        local here = exists(self.plugins_dir .. "/" .. name)
-        if here or name == self.SELF or not was_in_pack[name] then
+        if name ~= self.SELF and not known[name] and not self:isInstalled(name) then
+            new[#new + 1] = name
+        end
+    end
+    return new
+end
+
+function Core:discardStaged()
+    return purge(self:path("staging"))
+end
+
+--- Installs what is staged. Without a choice only plugins already here are
+--- updated. choice maps plugin names to true (have it) or false (remove it).
+function Core:apply(notice, choice)
+    choice = choice or {}
+    local before = self:installed()
+    if notice.version < before.version then return nil, "older version" end
+    local same_version = notice.version == before.version
+    local names, added, remove = {}, {}, {}
+    for _, name in ipairs(notice.plugins) do
+        local here = self:isInstalled(name)
+        local want = here
+        if choice[name] ~= nil then want = choice[name] end
+        if name == self.SELF then want = true end
+        if not want then
+            if here then remove[#remove + 1] = name end
+        elseif not (same_version and here) then
             names[#names + 1] = name
             if not here then added[#added + 1] = name end
         end
     end
-    local ok, err = self:_swap(names, "staging", "previous")
+    if same_version then
+        -- Only the choice changed, so the version kept for undo stays as it is.
+        local ok, err = true, nil
+        if #names + #remove > 0 then
+            ok, err = self:_swap(names, "staging", "undone", remove)
+        end
+        purge(self:path("staging"))
+        if not ok then return nil, err end
+        purge(self:path("undone"))
+        -- Going back a version shouldn't bring back what was just removed.
+        for _, name in ipairs(remove) do purge(self:path("previous", name)) end
+        return true
+    end
+    local ok, err = self:_swap(names, "staging", "previous", remove)
     purge(self:path("staging"))
     if not ok then return nil, err end
     local f = io.open(self:path("previous", "undo.lua"), "w")

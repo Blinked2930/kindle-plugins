@@ -3,13 +3,15 @@ Plugin updates: keeps the shared Kindle plugins current over Wi-Fi.
 
 When Wi-Fi connects (at most once a day) it reads a small signed notice. If
 that offers a newer version it asks, and only then downloads, checks and
-installs it. Reading stats and settings live elsewhere and are never touched.
+installs it. Only plugins already on the Kindle are updated; others are added
+from "Choose plugins". Reading stats and settings live elsewhere and are never touched.
 ]]
 local ConfirmBox = require("ui/widget/confirmbox")
 local DataStorage = require("datastorage")
 local Device = require("device")
 local Event = require("ui/event")
 local InfoMessage = require("ui/widget/infomessage")
+local Menu = require("ui/widget/menu")
 local LuaSettings = require("luasettings")
 local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
@@ -68,9 +70,19 @@ function Updater:announceInstalled()
     self.settings:delSetting("just_installed")
     self.settings:flush()
     if self.core:installed().version == done.version then
-        local text = T(done.undone and _("Plugins are back to version %1.") or _("Plugins updated to version %1."), done.version)
-        if done.notes and done.notes ~= "" then text = text .. "\n\n" .. done.notes end
-        self:say(text)
+        local parts = {}
+        if done.undone then
+            parts[#parts + 1] = T(_("Plugins are back to version %1."), done.version)
+        elseif not done.same_version then
+            parts[#parts + 1] = T(_("Plugins updated to version %1."), done.version)
+        end
+        if done.notes and done.notes ~= "" then parts[#parts + 1] = done.notes end
+        if done.added then parts[#parts + 1] = T(_("Added: %1"), done.added) end
+        if done.removed then parts[#parts + 1] = T(_("Removed: %1"), done.removed) end
+        if done.available then
+            parts[#parts + 1] = T(_("New and not installed: %1. To add it, open Plugin updates, then Choose plugins."), done.available)
+        end
+        self:say(table.concat(parts, "\n\n"))
     end
 end
 
@@ -184,10 +196,12 @@ function Updater:fetchNotice()
     return self.core:parseNotice(text)
 end
 
-function Updater:checkNow()
+-- Goes online, reads the notice and hands it to callback, or says what went wrong.
+function Updater:withNotice(message, callback)
     if Shared.busy then return end
     NetworkMgr:runWhenOnline(function()
-        local msg = InfoMessage:new{ text = _("Checking for plugin updates…") }
+        if Shared.busy then return end
+        local msg = InfoMessage:new{ text = message }
         UIManager:show(msg)
         UIManager:forceRePaint()
         local notice, err = self:fetchNotice()
@@ -203,6 +217,12 @@ function Updater:checkNow()
             self:say(text)
             return
         end
+        callback(notice)
+    end)
+end
+
+function Updater:checkNow()
+    self:withNotice(_("Checking for plugin updates…"), function(notice)
         self:setNextCheck(DAY)
         if self:isNew(notice) then
             self:ask(notice)
@@ -239,7 +259,8 @@ function Updater:ask(notice, automatic)
     })
 end
 
-function Updater:_install(notice)
+-- Downloads, checks and unpacks a version, without installing anything yet.
+function Updater:_fetch(notice)
     local core = self.core
     if not core:prepareWorkDir() then return nil, "cannot create folder" end
     -- Room for the download, the unpacked copy and some to spare.
@@ -256,30 +277,61 @@ function Updater:_install(notice)
     if ok then ok, err = core:checkZip(zip, notice) end
     if ok then ok, err = core:stage(zip, notice) end
     os.remove(zip)
+    if not ok then
+        core:discardStaged()
+        return nil, err
+    end
+    return true
+end
+
+-- A comma-separated list of plugin titles, or nil. Needs the staged copy.
+function Updater:titles(names)
+    if #names == 0 then return end
+    local titles = {}
+    for i, name in ipairs(names) do titles[i] = self.core:describe(name).title end
+    return table.concat(titles, ", ")
+end
+
+function Updater:_install(notice)
+    local ok, err = self:_fetch(notice)
     if not ok then return nil, err end
-    return core:apply(notice)
+    local available = self:titles(self.core:newPlugins(notice))
+    ok, err = self.core:apply(notice)
+    if not ok then return nil, err end
+    return { version = notice.version, notes = notice.notes, available = available }
+end
+
+-- Runs one of the slow steps behind a message. Returns its result, or nil and why.
+function Updater:work(message, step, ...)
+    Shared.busy = true
+    local msg = InfoMessage:new{ text = message }
+    UIManager:show(msg)
+    UIManager:forceRePaint()
+    local ran, result, err = pcall(step, self, ...)
+    UIManager:close(msg)
+    Shared.busy = false
+    if not ran then return nil, result end
+    return result, err
+end
+
+function Updater:finish(done)
+    self.settings:saveSetting("just_installed", done)
+    self.settings:delSetting("skipped")
+    self.settings:flush()
+    self:restart()
 end
 
 function Updater:install(notice)
     if Shared.busy then return end
-    Shared.busy = true
-    local msg = InfoMessage:new{ text = _("Installing plugin update…\n\nThis takes a moment.") }
-    UIManager:show(msg)
-    UIManager:forceRePaint()
-    local ran, ok, err = pcall(self._install, self, notice)
-    UIManager:close(msg)
-    Shared.busy = false
-    if not ran or not ok then
-        logger.warn("pluginupdater: install failed:", ran and err or ok)
+    local done, err = self:work(_("Installing plugin update…\n\nThis takes a moment."), self._install, notice)
+    if not done then
+        logger.warn("pluginupdater: install failed:", err)
         self:say(err == "storage full"
             and _("There isn't enough free space to install the update. Nothing was changed.")
             or _("The update couldn't be installed. Your current plugins are still in place, and you can try again later."))
         return
     end
-    self.settings:saveSetting("just_installed", { version = notice.version, notes = notice.notes })
-    self.settings:delSetting("skipped")
-    self.settings:flush()
-    self:restart()
+    self:finish(done)
 end
 
 function Updater:restart()
@@ -315,6 +367,151 @@ function Updater:askUndo()
     })
 end
 
+-- Choosing plugins ----------------------------------------------------------
+
+function Updater:choosePlugins()
+    self:withNotice(_("Getting the list of plugins…"), function(notice)
+        if notice.version < self.core:installed().version then
+            self:say(_("You have a newer test version than the one offered here. Turn on “Get test versions first” to choose plugins."))
+            return
+        end
+        -- Names and descriptions come from the plugins themselves, so the
+        -- whole set is fetched and checked first. Installing is then instant.
+        local ok, err = self:work(_("Getting the list of plugins…\n\nThis takes a moment."), self._fetch, notice)
+        if not ok then
+            logger.warn("pluginupdater: list failed:", err)
+            self:say(err == "storage full"
+                and _("There isn't enough free space to get the plugins. Nothing was changed.")
+                or _("Couldn't get the list of plugins. Nothing was changed, and you can try again later."))
+            return
+        end
+        self:showChooser(notice)
+    end)
+end
+
+function Updater:showChooser(notice)
+    local core = self.core
+    local entries = {}
+    for _i, name in ipairs(notice.plugins) do
+        if name ~= core.SELF then
+            local info = core:describe(name)
+            local here = core:isInstalled(name)
+            entries[#entries + 1] = { name = name, title = info.title, about = info.about, here = here, want = here }
+        end
+    end
+    table.sort(entries, function(a, b) return a.title:lower() < b.title:lower() end)
+
+    local function changes()
+        local add, remove = {}, {}
+        for _i, e in ipairs(entries) do
+            if e.want and not e.here then add[#add + 1] = e.name end
+            if e.here and not e.want then remove[#remove + 1] = e.name end
+        end
+        return add, remove
+    end
+
+    local function items()
+        local add, remove = changes()
+        local changed = #add + #remove > 0
+        local list = {{
+            text = changed and T(_("Tap here to finish: add %1, remove %2"), #add, #remove)
+                or _("Tick the plugins you want"),
+            bold = changed,
+            dim = not changed,
+            is_apply = true,
+        }}
+        for _i, e in ipairs(entries) do
+            local status
+            if e.want ~= e.here then
+                status = e.want and _("will be added") or _("will be removed")
+            else
+                status = e.here and _("installed") or ""
+            end
+            list[#list + 1] = {
+                text = (e.want and "✓ " or "▢ ") .. e.title .. (e.about ~= "" and ": " .. e.about or ""),
+                mandatory = status,
+                entry = e,
+            }
+        end
+        return list
+    end
+
+    local menu
+    menu = Menu:new{
+        title = _("Choose plugins"),
+        item_table = items(),
+        is_borderless = true,
+        is_popout = false,
+        covers_fullscreen = true,
+        items_per_page = 8,
+        items_font_size = 20,
+        items_max_lines = 5,
+        close_callback = function() core:discardStaged() end,
+    }
+    function menu.onMenuSelect(_menu, item)
+        if item.entry then
+            item.entry.want = not item.entry.want
+            menu:switchItemTable(nil, items(), -1)
+        else
+            local add, remove = changes()
+            if #add + #remove > 0 then self:confirmChoice(notice, add, remove, menu) end
+        end
+        return true
+    end
+    UIManager:show(menu)
+end
+
+function Updater:confirmChoice(notice, add, remove, menu)
+    local added, removed = self:titles(add), self:titles(remove)
+    local parts = {}
+    if added then parts[#parts + 1] = T(_("Add: %1"), added) end
+    if removed then parts[#parts + 1] = T(_("Remove: %1"), removed) end
+    if self:isNew(notice) then
+        parts[#parts + 1] = T(_("The plugins you keep will also be updated to version %1."), notice.version)
+        if notice.notes ~= "" then parts[#parts + 1] = notice.notes end
+    end
+    parts[#parts + 1] = Device:canRestart()
+        and _("Do this and restart KOReader? Your place, stats and settings are kept.")
+        or _("Do this? Your place, stats and settings are kept.")
+    UIManager:show(ConfirmBox:new{
+        text = table.concat(parts, "\n\n"),
+        ok_text = Device:canRestart() and _("Apply and restart") or _("Apply"),
+        ok_callback = function()
+            if Shared.busy then return end
+            UIManager:close(menu)
+            self:applyChoice(notice, add, remove, added, removed)
+        end,
+    })
+end
+
+function Updater:applyChoice(notice, add, remove, added, removed)
+    local core = self.core
+    local same_version = not self:isNew(notice)
+    local choice = {}
+    for _i, name in ipairs(add) do choice[name] = true end
+    for _i, name in ipairs(remove) do choice[name] = false end
+    local done, err = self:work(_("Changing plugins…"), function()
+        return core:apply(notice, choice)
+    end)
+    if not done then
+        logger.warn("pluginupdater: changing plugins failed:", err)
+        self:say(_("The plugins couldn't be changed. Your current plugins are still in place, and you can try again later."))
+        return
+    end
+    -- A plugin that was switched off before it was removed should work when added back.
+    local disabled = G_reader_settings:readSetting("plugins_disabled")
+    if type(disabled) == "table" then
+        for _i, name in ipairs(add) do disabled[name:gsub("%.koplugin$", "")] = nil end
+    end
+    self:finish{
+        version = notice.version,
+        same_version = same_version,
+        notes = not same_version and notice.notes or nil,
+        added = added,
+        removed = removed,
+    }
+end
+
 -- Menu ---------------------------------------------------------------------
 
 function Updater:addToMainMenu(menu_items)
@@ -324,13 +521,19 @@ function Updater:addToMainMenu(menu_items)
         sub_item_table_func = function()
             return {
                 {
+                    text = _("Choose plugins"),
+                    help_text = _("Shows every plugin on offer, so you can add the ones you want and remove the ones you don't."),
+                    keep_menu_open = true,
+                    callback = function() self:choosePlugins() end,
+                },
+                {
                     text = _("Check for updates now"),
                     keep_menu_open = true,
                     callback = function() self:checkNow() end,
                 },
                 {
                     text = _("Check when Wi-Fi connects"),
-                    help_text = _("Looks for a new version at most once a day. Nothing is installed until you say yes."),
+                    help_text = _("Looks for a new version of the plugins you have at most once a day. Nothing is installed until you say yes."),
                     checked_func = function() return self.settings:nilOrTrue("automatic") end,
                     callback = function()
                         self.settings:flipNilOrTrue("automatic")

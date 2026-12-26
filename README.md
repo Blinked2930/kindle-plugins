@@ -6,6 +6,10 @@ this page by itself, so there is nothing to download here by hand.
 - `testing.txt`: the version being tried out
 - `stable.txt`: the version everyone gets
 - `zips/`: the plugins, as source code
+- `src/`: the updater's own source, for working on it
+
+The updater only updates plugins you already have. To add or remove some, open
+**Plugin updates → Choose plugins** in KOReader.
 
 Each update is signed, and the updater refuses anything that isn't.
 
