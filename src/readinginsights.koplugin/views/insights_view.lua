@@ -71,6 +71,7 @@ local T = require("ffi/util").template
 -- loadModule() call for this file).
 -- Shared modules, passed in as one named table by main.lua (see there).
 local deps = ...
+local Nav = deps.Nav
 local Locale, Colors, Fonts, PopupUtil, VS, Cache, UI, Trend, Heatmap, BookList, Data, Manual, Achievements, AchievementsView, Prefs, Streak, Records =
     deps.Locale, deps.Colors, deps.Fonts, deps.PopupUtil,
     deps.VS, deps.Cache, deps.UI, deps.Trend, deps.Heatmap, deps.BookList,
@@ -2476,7 +2477,7 @@ end
 
 function ReadingInsightsPopup:_buildUI()
     local screen_w = Screen:getWidth()
-    local screen_h = Screen:getHeight()
+    local screen_h = self.readonly and Screen:getHeight() or Nav.pageHeight()
     local fonts    = getCachedFonts()
     local layout   = getCachedLayout()
     -- Landscape-only text scale (1 = the configured sizes). Lowered by the
@@ -2676,11 +2677,11 @@ function ReadingInsightsPopup:_buildUI()
         end
     end
 
-    -- Landscape only: if the page is still taller than the screen here (the
+    -- If the page is still taller than the screen here (the
     -- bar charts are at their smallest, or auto height is off and the fixed
     -- heights are too big) the scroll bar would show up. Shrink every font
     -- by the same percentage until the content fits and the scroll bar is
-    -- gone. Portrait keeps its configured font sizes untouched.
+    -- gone. Portrait may only shrink a little (see FONT_SCALE_MIN below).
     --
     -- Like the bar fit above, each step is measured, not predicted: text
     -- height shrinks roughly in proportion to the scale while the bars and
@@ -2700,8 +2701,8 @@ function ReadingInsightsPopup:_buildUI()
         VS.Opt.settings_sig = sig
     end
 
-    if isLandscapeScreen() and content_h > screen_h then
-        local FONT_SCALE_MIN = 0.5
+    if content_h > screen_h then
+        local FONT_SCALE_MIN = isLandscapeScreen() and 0.5 or 0.7
         local remembered     = VS.Opt.font_scale
         local scale          = 1
         local best           = nil   -- smallest-change scale that fitted
@@ -3048,7 +3049,7 @@ end
 -- init() shows cached/stale data immediately, then _loadAndRebuild() refreshes in the background.
 function ReadingInsightsPopup:init()
     local screen_w = Screen:getWidth()
-    local screen_h = Screen:getHeight()
+    local screen_h = self.readonly and Screen:getHeight() or Nav.pageHeight()
 
     -- Write the current (in-memory, not yet saved) reading session into
     -- statistics.sqlite3, then invalidate the "Last 7 days" cache so it is
@@ -3187,6 +3188,7 @@ function ReadingInsightsPopup:init()
         if self._closed then return end
         self:_loadAndRebuild()
     end)
+    if not self.readonly then Nav.attach(self, "insights") end
 end
 
 function ReadingInsightsPopup:onSwipe(arg, ges_ev)

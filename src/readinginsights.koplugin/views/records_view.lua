@@ -48,6 +48,7 @@ local Screen          = Device.screen
 -- and dismissable-popup helper (PopupUtil).
 -- Shared modules, passed in as one named table by main.lua (see there).
 local deps = ...
+local Nav = deps.Nav
 local Locale, Colors, Fonts, PopupUtil, RecordsData =
     deps.Locale, deps.Colors, deps.Fonts, deps.PopupUtil, deps.RecordsData
 
@@ -220,7 +221,7 @@ local RecordsPopup = InputContainer:extend{
 
 function RecordsPopup:init()
     local screen_w = Screen:getWidth()
-    local screen_h = Screen:getHeight()
+    local screen_h = Nav.pageHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h }
 
     if Device:isTouchDevice() then
@@ -237,11 +238,12 @@ function RecordsPopup:init()
     end
 
     self:_buildUI()
+    Nav.attach(self, "records")
 end
 
 function RecordsPopup:_buildUI()
     local screen_w = Screen:getWidth()
-    local screen_h = Screen:getHeight()
+    local screen_h = Nav.pageHeight()
     local fonts    = getCachedFonts()
 
     -- Load data (uses cache when possible)

@@ -64,6 +64,7 @@ local Screen = Device.screen
 -- header comment above).
 -- Shared modules, passed in as one named table by main.lua (see there).
 local deps = ...
+local Nav = deps.Nav
 local Locale, Colors, Fonts, Prefs, BookProgress, BookCalendar, ChapterInfo, ChapterBar, ProgressBar, SkimBar, UI, BookStatsData, VS, Donut =
     deps.Locale, deps.Colors, deps.Fonts, deps.Prefs, deps.BookProgress,
     deps.BookCalendar, deps.ChapterInfo, deps.ChapterBar, deps.ProgressBar, deps.SkimBar, deps.UI,
@@ -985,6 +986,7 @@ function ReadingStatsPopup:init()
     -- the layout width is known (the page size can depend on it - see
     -- ChapterBar.pageSizeFor and the "All chapters" setting).
     self:_buildUI()
+    Nav.attach(self, "book_progress")
 end
 
 -- Two placements (Settings > Book progress popup >
@@ -1001,7 +1003,7 @@ end
 -- than being clipped at both ends.
 function ReadingStatsPopup:_buildUI()
     local screen_w = Screen:getWidth()
-    local screen_h = Screen:getHeight()
+    local screen_h = Nav.pageHeight()
 
     local function build(centered)
         local border_w = centered and Size.border.window or 0

@@ -79,6 +79,7 @@ local Screen = Device.screen
 
 -- Shared modules, passed in as one named table by main.lua (see there).
 local deps = ...
+local Nav = deps.Nav
 local Locale, Colors, Fonts, VS, Data, CoverFrame, Ratings, RatingDialog =
     deps.Locale, deps.Colors, deps.Fonts, deps.VS, deps.Data, deps.CoverFrame,
     deps.Ratings, deps.RatingDialog
@@ -224,7 +225,10 @@ function BookInfoPopup:init()
     else
         self.rating = (self.md5 and Ratings.get(self.md5)) or 0
     end
-    self.dimen = Geom:new{ w = Screen:getWidth(), h = Screen:getHeight() }
+    -- Only the open book's own page has the page switcher: a book from a list
+    -- goes back to its list.
+    self.page_h = self.book and Screen:getHeight() or Nav.pageHeight()
+    self.dimen = Geom:new{ w = Screen:getWidth(), h = self.page_h }
 
     if Device:hasKeys() then
         self.key_events.AnyKeyPressed = { { Device.input.group.Any } }
@@ -242,6 +246,7 @@ function BookInfoPopup:init()
     end
 
     self:_buildUI()
+    if not self.book then Nav.attach(self, "book_info") end
 end
 
 -- The cover block: the framed cover (a book without one gets an empty frame
@@ -336,7 +341,7 @@ function BookInfoPopup:_buildCover(max_w, max_h)
 end
 
 function BookInfoPopup:_buildUI()
-    local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+    local screen_w, screen_h = Screen:getWidth(), self.page_h
     local border_w = Size.border.window
     local pad      = Size.padding.large
     -- 94% of the width in portrait (the same as the centered Book progress

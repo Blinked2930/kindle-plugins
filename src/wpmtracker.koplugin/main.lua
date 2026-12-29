@@ -114,9 +114,7 @@ local function measureText(face, text)
         return w, h, math.floor(fsize * 0.82)
     end
 
-    local raw_w = tonumber(sz.x) or 0
-    local min_w = math.ceil(utf8Len(sample) * fsize * 0.55)
-    local w = math.max(raw_w, min_w, 1)
+    local w = math.max(tonumber(sz.x) or 0, 1)
     local raw_top = tonumber(sz.y_top) or 0
     local raw_bot = tonumber(sz.y_bottom) or 0
     local ascent = math.max(raw_top, math.floor(fsize * 0.82))
@@ -235,6 +233,42 @@ local function truncateTextToWidth(text, face, max_w)
         end
     end
     return "…"
+end
+
+-- Draws text in a space max_w wide without cutting words off. Give several
+-- wordings, longest first: the first that fits is used. If none does, the
+-- shortest is drawn in a smaller size, and only as a last resort cut.
+-- Returns the width drawn. align: "center" centres it in the space.
+local function drawTextFit(bb, x, top_y, face, texts, max_w, color, align)
+    if type(texts) ~= "table" then texts = { texts } end
+    local use_text, use_face
+    for _i, text in ipairs(texts) do
+        if measureText(face, text) <= max_w then
+            use_text, use_face = text, face
+            break
+        end
+    end
+    if not use_text then
+        use_text, use_face = texts[#texts], face
+        local size = face and face.orig_size
+        if size and face.orig_font then
+            for smaller = size - 1, math.max(8, math.floor(size * 0.75)), -1 do
+                use_face = safeGetFace(face.orig_font, smaller)
+                if measureText(use_face, use_text) <= max_w then break end
+            end
+        end
+        use_text = truncateTextToWidth(use_text, use_face, max_w)
+    end
+    local w = measureText(use_face, use_text)
+    if use_face ~= face then
+        -- Keep the text on the line the full size would sit on.
+        local _w, _h, ascent = measureText(face, "Ag")
+        local _w2, _h2, small_ascent = measureText(use_face, "Ag")
+        top_y = top_y + ascent - small_ascent
+    end
+    if align == "center" then x = x + math.floor((max_w - w) / 2) end
+    drawTextTop(bb, x, top_y, use_face, use_text, color)
+    return w
 end
 
 local function formatCommaInt(n)
@@ -368,6 +402,84 @@ local function getCurrentCircadianSlot()
     return getCircadianSlotForHour(hour)
 end
 
+-- The two tab buttons left of the close button. Returns their tap areas.
+local function drawHeaderTabs(bb, close_x, top_y, block_h, scale, faces, heights, lbl1, lbl2, active_tab, wide)
+    local gap = math.floor((wide and 6 or 4) * scale)
+    local pad_h = math.floor((wide and 10 or 7) * scale)
+    local h = math.max(math.floor(28 * scale), heights.label + math.floor(12 * scale))
+    local y = top_y + math.floor((block_h - h) / 2)
+    local w1 = measureText(faces.label, lbl1) + pad_h * 2
+    local w2 = measureText(faces.label, lbl2) + pad_h * 2
+    local x2 = close_x - math.floor(8 * scale) - w2
+    local x1 = x2 - gap - w1
+
+    local function drawTabPill(x, w, lbl, is_active)
+        fillRoundedRect(bb, x, y, w, h, is_active and C_BLACK or C_CARD_BG, math.floor(7 * scale))
+        strokeRoundedRect(bb, x, y, w, h, 1, is_active and C_BLACK or C_BORDER, math.floor(7 * scale))
+        drawTextTop(bb, x + pad_h, y + math.floor((h - heights.label) / 2),
+            faces.label, lbl, is_active and C_WHITE or C_BLACK)
+    end
+    drawTabPill(x1, w1, lbl1, active_tab == 1)
+    drawTabPill(x2, w2, lbl2, active_tab == 2)
+
+    return { x = x1, y = top_y, w = w1, h = block_h }, { x = x2, y = top_y, w = w2, h = block_h }
+end
+
+-- Which rows of a table to show. The tables remember this as self.table_view,
+-- so that swiping up and down can page through them (see pageTable).
+local function tableWindow(widget, count, max_visible, default_start)
+    local last_start = math.max(1, count - max_visible + 1)
+    local first = math.max(1, math.min(last_start, widget.table_start or default_start))
+    widget.table_view = count > max_visible and { first = first, size = max_visible, last_start = last_start } or nil
+    return first, math.min(count, first + max_visible - 1)
+end
+
+-- Places the two panels between a page's top cards and its bottom ones, on any
+-- screen: the main one (a chart or table, which takes what is left) above or
+-- below the other when there is height for both, else side by side if the
+-- screen is wide. If even that is too tight, the bottom cards make room.
+--   other_h: the second panel's height across the page
+--   side_h:  its height at half the width
+--   above:   the second panel goes above the main one
+-- Returns the main panel's and the other's rectangle, whether they are side by
+-- side, and the bottom cards' top and height (nil when left out).
+local function layoutPanels(cx, cw, top_y, bottom_limit, scale, heights, gap, other_h, side_h, above)
+    local est_card_h = math.floor(8 * scale) * 2 + heights.micro + heights.est_val + math.floor(4 * scale)
+    local note_top = bottom_limit - heights.micro - math.floor(2 * scale)
+    local est_card_y = note_top - gap - est_card_h
+    local avail = est_card_y - gap - top_y
+    local main_h = avail - other_h - gap
+    local wide = Screen:getWidth() > Screen:getHeight()
+    if not wide and main_h < math.floor(110 * scale) then
+        est_card_y, est_card_h = nil, nil
+        main_h = note_top - gap - top_y - other_h - gap
+    end
+    if not wide or main_h >= math.floor(190 * scale) then
+        local main_y = above and top_y + other_h + gap or top_y
+        local other_y = above and top_y or top_y + main_h + gap
+        return { x = cx, y = main_y, w = cw, h = main_h },
+            { x = cx, y = other_y, w = cw, h = other_h }, false, est_card_y, est_card_h
+    end
+    if avail < side_h then
+        est_card_y, est_card_h = nil, nil
+        avail = note_top - gap - top_y
+    end
+    local main_w = math.floor((cw - gap) * 0.55)
+    local h = math.max(avail, side_h)
+    return { x = cx, y = top_y, w = main_w, h = h },
+        { x = cx + main_w + gap, y = top_y, w = cw - gap - main_w, h = h }, true, est_card_y, est_card_h
+end
+
+local function pageTable(widget, direction)
+    local view = widget.table_view
+    if not view then return end
+    local first = view.first + (direction == "north" and view.size or -view.size)
+    first = math.max(1, math.min(view.last_start, first))
+    if first == view.first then return end
+    widget.table_start = first
+    UIManager:setDirty(widget, function() return "ui", widget.dimen end)
+end
+
 -- ---------------------------------------------------------------------
 -- Full-screen 2-tab native E-Ink Analytics Dashboard (Current Book)
 -- Tab 1: Speed Curve, KPIs, Chapter Extremes & Lifetime / Time Left
@@ -396,7 +508,7 @@ function WPMGraphWidget:init()
         x = 0,
         y = 0,
         w = Screen:getWidth(),
-        h = Screen:getHeight(),
+        h = self.nav and self.nav.pageHeight() or Screen:getHeight(),
     }
     self.close_rect = { x = self.dimen.w - 60, y = 0, w = 60, h = 60 }
     self.render_failed = false
@@ -419,6 +531,7 @@ function WPMGraphWidget:init()
             Close = { { Device.input.group.Back } },
         }
     end
+    if self.nav then self.nav.attach(self, "speed") end
 end
 
 function WPMGraphWidget:getSize()
@@ -435,6 +548,7 @@ end
 function WPMGraphWidget:switchTab(tab_idx)
     if self.active_tab ~= tab_idx then
         self.active_tab = tab_idx
+        self.table_view = nil -- set again when a table is drawn
         UIManager:setDirty(self, function()
             return "ui", self.dimen
         end)
@@ -475,6 +589,7 @@ function WPMGraphWidget:onSwipeAction(_arg, ges)
             self:switchTab(1)
             return true
         end
+        pageTable(self, ges.direction)
     end
     return true
 end
@@ -533,13 +648,9 @@ function WPMGraphWidget:buildChapterHighlights(chap_list)
     end
 
     if #picked < 3 and #sorted >= 3 then
-        for _i, ch in ipairs(sorted) do
-            if not seen[ch.title] then
-                addRole(ch, T("MEDIAN PACE"))
-                if #picked >= 3 then
-                    break
-                end
-            end
+        local middle = sorted[math.ceil(#sorted / 2)]
+        if not seen[middle.title] then
+            addRole(middle, T("MEDIAN PACE"))
         end
     end
 
@@ -573,7 +684,10 @@ function WPMGraphWidget:renderSpeedKPIs(bb, cx, kpi_y, cw, scale, faces, heights
     if lt and lt.lifetime_wpm and lt.lifetime_wpm > 0 and (lt.books_count or 0) > 1 then
         local lt_pct = round((book_wpm / lt.lifetime_wpm - 1) * 100)
         local sign = lt_pct >= 0 and "+" or ""
-        book_sub = string.format("All-time %d (%s%d%%)", lt.lifetime_wpm, sign, lt_pct)
+        book_sub = {
+            string.format("All-time %d (%s%d%%)", lt.lifetime_wpm, sign, lt_pct),
+            string.format("%s%d%% vs all-time", sign, lt_pct),
+        }
     end
 
     local s = self.stats
@@ -593,16 +707,12 @@ function WPMGraphWidget:renderSpeedKPIs(bb, cx, kpi_y, cw, scale, faces, heights
         strokeRoundedRect(bb, kx, kpi_y, card_w, kpi_h, 1, C_BORDER, math.floor(8 * scale))
 
         local max_text_w = card_w - kpi_pad_h * 2
-        local lbl = truncateTextToWidth(kpi.label, micro_face, max_text_w)
-        local val = truncateTextToWidth(kpi.value, kpi_val_face, max_text_w)
-        local sub = truncateTextToWidth(kpi.sub, micro_face, max_text_w)
-
         local y1 = kpi_y + kpi_pad_v
         local y2 = y1 + micro_h + kpi_line_gap
         local y3 = y2 + kpi_val_h + kpi_line_gap
-        drawTextTop(bb, kx + kpi_pad_h, y1, micro_face, lbl, C_BLACK)
-        drawTextTop(bb, kx + kpi_pad_h, y2, kpi_val_face, val, C_BLACK)
-        drawTextTop(bb, kx + kpi_pad_h, y3, micro_face, sub, C_BLACK)
+        drawTextFit(bb, kx + kpi_pad_h, y1, micro_face, kpi.label, max_text_w, C_BLACK)
+        drawTextFit(bb, kx + kpi_pad_h, y2, kpi_val_face, kpi.value, max_text_w, C_BLACK)
+        drawTextFit(bb, kx + kpi_pad_h, y3, micro_face, kpi.sub, max_text_w, C_BLACK)
     end
 
     return kpi_h
@@ -624,9 +734,9 @@ function WPMGraphWidget:renderSpeedChart(bb, cx, chart_card_y, cw, chart_card_h,
 
     local legend_row_y = title_row_y + label_h + math.floor(8 * scale)
     local leg_items = {
-        { kind = "trend", text = T("Smoothed trend") },
-        { kind = "bar",   text = T("Page WPM") },
-        { kind = "avg",   text = string.format(T("Book avg (%d WPM)"), book_wpm) },
+        { kind = "trend", text = { T("Smoothed trend"), T("Trend") } },
+        { kind = "bar",   text = { T("Page WPM"), T("Page") } },
+        { kind = "avg",   text = { string.format(T("Book avg (%d WPM)"), book_wpm), T("Book avg") } },
     }
     local leg_area_x = cx + chart_pad
     local leg_area_w = cw - chart_pad * 2
@@ -658,8 +768,7 @@ function WPMGraphWidget:renderSpeedChart(bb, cx, chart_card_y, cw, chart_card_h,
         end
         local text_x = col_x + swatch_w + swatch_text_gap
         local max_leg_txt_w = leg_col_w - swatch_w - swatch_text_gap - math.floor(6 * scale)
-        local leg_lbl = truncateTextToWidth(item.text, micro_face, max_leg_txt_w)
-        drawTextTop(bb, text_x, legend_row_y, micro_face, leg_lbl, C_BLACK)
+        drawTextFit(bb, text_x, legend_row_y, micro_face, item.text, max_leg_txt_w, C_BLACK)
     end
 
     local max_points = 80
@@ -863,8 +972,11 @@ function WPMGraphWidget:renderSpeedChapters(bb, cx, chap_card_y, cw, chap_card_h
     for idx, ch in ipairs(display_chaps) do
         local row_top = ch_rows_y + (idx - 1) * chap_row_h
         local metric_txt = string.format("[%s]  %d WPM  (%d pgs)", ch.role, ch.wpm, ch.pages)
-        local metric_w = measureText(micro_face, metric_txt) + math.floor(6 * scale)
         local prefix = ch.is_current and "▸ " or ""
+        if measureText(body_face, prefix .. ch.title) + measureText(micro_face, metric_txt) > ch_w - math.floor(18 * scale) then
+            metric_txt = string.format("[%s]  %d WPM", ch.role, ch.wpm) -- leave more room for the title
+        end
+        local metric_w = measureText(micro_face, metric_txt) + math.floor(6 * scale)
         local name_txt = truncateTextToWidth(prefix .. ch.title, body_face, ch_w - metric_w - math.floor(12 * scale))
         drawTextTop(bb, ch_x, row_top, body_face, name_txt, C_BLACK)
         drawTextTop(bb, ch_x + ch_w - metric_w, row_top + math.floor((body_h - micro_h) / 2), micro_face, metric_txt, C_BLACK)
@@ -924,25 +1036,26 @@ function WPMGraphWidget:renderSpeedFooter(bb, cx, est_card_y, cw, bottom_limit, 
         third_col,
     }
 
-    for idx, col in ipairs(est_cols) do
+    for idx, col in ipairs(est_card_y and est_cols or {}) do
         local ex = cx + (idx - 1) * (est_col_w + est_gap)
         fillRoundedRect(bb, ex, est_card_y, est_col_w, est_card_h, C_CARD_BG, math.floor(8 * scale))
         strokeRoundedRect(bb, ex, est_card_y, est_col_w, est_card_h, 1, C_BORDER, math.floor(8 * scale))
         local max_col_w = est_col_w - est_pad_h * 2
-        local lbl = truncateTextToWidth(col.label, micro_face, max_col_w)
-        local val = truncateTextToWidth(col.value, est_val_face, max_col_w)
         local ey1 = est_card_y + est_pad_v
         local ey2 = ey1 + micro_h + est_line_gap
-        drawTextTop(bb, ex + est_pad_h, ey1, micro_face, lbl, C_BLACK)
-        drawTextTop(bb, ex + est_pad_h, ey2, est_val_face, val, C_BLACK)
+        drawTextFit(bb, ex + est_pad_h, ey1, micro_face, col.label, max_col_w, C_BLACK)
+        drawTextFit(bb, ex + est_pad_h, ey2, est_val_face, col.value, max_col_w, C_BLACK)
     end
 
-    local note = bin_size > 1
-        and string.format(T("Grouped in %d-page intervals (%d valid pages)  ·  Tap screen for Circadian & Chapters  ·  Tap ✕ to close"), bin_size, history_count)
-        or string.format(T("Showing all %d valid pages  ·  Tap screen for Circadian & Chapters  ·  Tap ✕ to close"), history_count)
-    local note_trunc = truncateTextToWidth(note, micro_face, cw)
-    local note_w = measureText(micro_face, note_trunc)
-    drawTextTop(bb, cx + math.floor((cw - note_w) / 2), bottom_limit - micro_h, micro_face, note_trunc, C_BLACK)
+    local shown = bin_size > 1
+        and string.format(T("Grouped in %d-page intervals (%d valid pages)"), bin_size, history_count)
+        or string.format(T("Showing all %d valid pages"), history_count)
+    local note = {
+        shown .. "  ·  " .. T("Tap screen for Circadian & Chapters") .. "  ·  " .. T("Tap ✕ to close"),
+        shown .. "  ·  " .. T("Tap for Details") .. "  ·  " .. T("✕ to close"),
+        T("Tap for Details") .. "  ·  " .. T("✕ to close"),
+    }
+    drawTextFit(bb, cx, bottom_limit - micro_h, micro_face, note, cw, C_BLACK, "center")
 end
 
 function WPMGraphWidget:renderSpeedTab(bb, cx, top_y, cw, bottom_limit, scale, faces, heights)
@@ -991,20 +1104,13 @@ function WPMGraphWidget:renderSpeedTab(bb, cx, top_y, cw, bottom_limit, scale, f
     local chap_row_h = heights.body + text_to_bar_gap + bar_h + row_gap
     local chap_card_h = chap_pad * 2 + heights.label + math.floor(8 * scale) + (chap_row_h * num_chap_rows) - row_gap
 
-    local est_pad_v = math.floor(8 * scale)
-    local est_line_gap = math.floor(4 * scale)
-    local est_card_h = est_pad_v * 2 + heights.micro + heights.est_val + est_line_gap
-    local footer_h = heights.micro + math.floor(2 * scale)
+    local chart, chap, _side, est_card_y, est_card_h = layoutPanels(cx, cw, top_y + kpi_h + section_gap,
+        bottom_limit, scale, heights, section_gap, chap_card_h, chap_card_h)
 
-    local est_card_y = bottom_limit - footer_h - section_gap - est_card_h
-    local chap_card_y = est_card_y - section_gap - chap_card_h
-    local chart_card_y = top_y + kpi_h + section_gap
-    local chart_card_h = chap_card_y - section_gap - chart_card_y
-
-    self:renderSpeedChart(bb, cx, chart_card_y, cw, chart_card_h, scale, faces, heights,
+    self:renderSpeedChart(bb, chart.x, chart.y, chart.w, chart.h, scale, faces, heights,
         history, book_wpm, peak_wpm, low_wpm)
 
-    self:renderSpeedChapters(bb, cx, chap_card_y, cw, chap_card_h, scale, faces, heights,
+    self:renderSpeedChapters(bb, chap.x, chap.y, chap.w, chap.h, scale, faces, heights,
         display_chaps, max_chap_wpm)
 
     local max_points = 80
@@ -1046,7 +1152,10 @@ function WPMGraphWidget:renderDetailsKPIs(bb, cx, kpi_y, cw, scale, faces, heigh
     local bk = m.book or {}
     local iqr_val = bk.wpm_spread and string.format("±%d WPM", bk.wpm_spread) or "--"
     local iqr_sub = (bk.wpm_q25 and bk.wpm_q75)
-        and string.format("IQR %d–%d · Med %d", bk.wpm_q25, bk.wpm_q75, bk.wpm_med or 0)
+        and {
+            string.format("IQR %d–%d · Med %d", bk.wpm_q25, bk.wpm_q75, bk.wpm_med or 0),
+            string.format("%d–%d · Med %d", bk.wpm_q25, bk.wpm_q75, bk.wpm_med or 0),
+        }
         or T("Need more pages")
 
     local total_visits = s.pages_logged + (rr.pages or 0)
@@ -1067,23 +1176,31 @@ function WPMGraphWidget:renderDetailsKPIs(bb, cx, kpi_y, cw, scale, faces, heigh
         strokeRoundedRect(bb, kx, kpi_y, card_w, kpi_h, 1, C_BORDER, math.floor(8 * scale))
 
         local max_text_w = card_w - kpi_pad_h * 2
-        local lbl = truncateTextToWidth(kpi.label, micro_face, max_text_w)
-        local val = truncateTextToWidth(kpi.value, kpi_val_face, max_text_w)
-        local sub = truncateTextToWidth(kpi.sub, micro_face, max_text_w)
-
         local y1 = kpi_y + kpi_pad_v
         local y2 = y1 + micro_h + kpi_line_gap
         local y3 = y2 + kpi_val_h + kpi_line_gap
-        drawTextTop(bb, kx + kpi_pad_h, y1, micro_face, lbl, C_BLACK)
-        drawTextTop(bb, kx + kpi_pad_h, y2, kpi_val_face, val, C_BLACK)
-        drawTextTop(bb, kx + kpi_pad_h, y3, micro_face, sub, C_BLACK)
+        drawTextFit(bb, kx + kpi_pad_h, y1, micro_face, kpi.label, max_text_w, C_BLACK)
+        drawTextFit(bb, kx + kpi_pad_h, y2, kpi_val_face, kpi.value, max_text_w, C_BLACK)
+        drawTextFit(bb, kx + kpi_pad_h, y3, micro_face, kpi.sub, max_text_w, C_BLACK)
     end
 
     return kpi_h
 end
 
 -- Reusable 4-slot Circadian Time-of-Day Velocity Strip
-local function renderCircadianStrip(bb, cx, circ_y, cw, scale, faces, heights, circ_map, peak_slot, header_prefix)
+local function circadianSlotHeight(scale, heights)
+    return math.floor(7 * scale) * 2 + heights.micro * 2 + heights.est_val
+        + math.max(5, math.floor(5 * scale)) + math.floor(3 * scale) * 3
+end
+
+-- Its height with the four slots in one row, or in two rows of two.
+local function circadianHeight(scale, heights, rows)
+    return math.floor(10 * scale) * 2 + heights.label + math.floor(7 * scale) * rows
+        + circadianSlotHeight(scale, heights) * rows
+end
+
+-- rows and card_h are for when it stands beside another panel.
+local function renderCircadianStrip(bb, cx, circ_y, cw, scale, faces, heights, circ_map, peak_slot, header_prefix, rows, card_h)
     local label_face   = faces.label
     local micro_face   = faces.micro
     local est_val_face = faces.est_val
@@ -1097,8 +1214,10 @@ local function renderCircadianStrip(bb, cx, circ_y, cw, scale, faces, heights, c
     local line_gap = math.floor(3 * scale)
     local bar_h = math.max(5, math.floor(5 * scale))
 
-    local sub_card_h = inner_pad_v * 2 + micro_h + est_val_h + micro_h + bar_h + line_gap * 3
-    local card_h = pad * 2 + label_h + math.floor(7 * scale) + sub_card_h
+    rows = rows or 1
+    local cols = 4 / rows
+    local sub_card_h = circadianSlotHeight(scale, heights)
+    card_h = card_h or circadianHeight(scale, heights, rows)
 
     fillRoundedRect(bb, cx, circ_y, cw, card_h, C_CARD_BG, math.floor(10 * scale))
     strokeRoundedRect(bb, cx, circ_y, cw, card_h, 1, C_BORDER, math.floor(10 * scale))
@@ -1106,10 +1225,13 @@ local function renderCircadianStrip(bb, cx, circ_y, cw, scale, faces, heights, c
     local cur_slot_id = getCurrentCircadianSlot()
     local prefix = header_prefix or T("CIRCADIAN VELOCITY PROFILE")
     local hdr_txt = peak_slot
-        and string.format("%s  ·  PEAK: %s (%d WPM)", prefix, string.upper(peak_slot.label), peak_slot.wpm)
+        and {
+            string.format("%s  ·  PEAK: %s (%d WPM)", prefix, string.upper(peak_slot.label), peak_slot.wpm),
+            string.format("%s  ·  PEAK: %s", prefix, string.upper(peak_slot.label)),
+            prefix,
+        }
         or prefix
-    drawTextTop(bb, cx + pad, circ_y + pad, label_face,
-        truncateTextToWidth(hdr_txt, label_face, cw - pad * 2), C_BLACK)
+    drawTextFit(bb, cx + pad, circ_y + pad, label_face, hdr_txt, cw - pad * 2, C_BLACK)
 
     local max_slot_wpm = 1
     for _i, slot in ipairs(CIRCADIAN_SLOTS) do
@@ -1121,11 +1243,12 @@ local function renderCircadianStrip(bb, cx, circ_y, cw, scale, faces, heights, c
     local slot_gap = math.floor(7 * scale)
     local inner_x = cx + pad
     local inner_w = cw - pad * 2
-    local slot_w = math.floor((inner_w - 3 * slot_gap) / 4)
-    local row_y = circ_y + pad + label_h + math.floor(7 * scale)
+    local slot_w = math.floor((inner_w - (cols - 1) * slot_gap) / cols)
+    local first_row_y = circ_y + pad + label_h + math.floor(7 * scale)
 
     for idx, slot in ipairs(CIRCADIAN_SLOTS) do
-        local sx = inner_x + (idx - 1) * (slot_w + slot_gap)
+        local sx = inner_x + (idx - 1) % cols * (slot_w + slot_gap)
+        local row_y = first_row_y + math.floor((idx - 1) / cols) * (sub_card_h + slot_gap)
         local g = circ_map[slot.id]
         local is_now = (slot.id == cur_slot_id)
         local count = g and (g.n or g.pages or 0) or 0
@@ -1138,7 +1261,7 @@ local function renderCircadianStrip(bb, cx, circ_y, cw, scale, faces, heights, c
         local max_tw = slot_w - inner_pad_h * 2
         local hdr = is_now
             and string.format("%s · NOW", string.upper(slot.short))
-            or string.format("%s %s", slot.label, slot.range)
+            or { string.format("%s %s", slot.label, slot.range), slot.label }
         local wpm_val = has_data and (g.wpm_med or g.wpm_agg or 0) or 0
         local val_str = has_data and string.format("%d WPM", wpm_val) or "--"
         local sub_str = has_data
@@ -1150,9 +1273,9 @@ local function renderCircadianStrip(bb, cx, circ_y, cw, scale, faces, heights, c
         local y3 = y2 + est_val_h + line_gap
         local bar_y = y3 + micro_h + line_gap
 
-        drawTextTop(bb, sx + inner_pad_h, y1, micro_face, truncateTextToWidth(hdr, micro_face, max_tw), C_BLACK)
-        drawTextTop(bb, sx + inner_pad_h, y2, est_val_face, truncateTextToWidth(val_str, est_val_face, max_tw), C_BLACK)
-        drawTextTop(bb, sx + inner_pad_h, y3, micro_face, truncateTextToWidth(sub_str, micro_face, max_tw), C_BLACK)
+        drawTextFit(bb, sx + inner_pad_h, y1, micro_face, hdr, max_tw, C_BLACK)
+        drawTextFit(bb, sx + inner_pad_h, y2, est_val_face, val_str, max_tw, C_BLACK)
+        drawTextFit(bb, sx + inner_pad_h, y3, micro_face, sub_str, max_tw, C_BLACK)
 
         fillRoundedRect(bb, sx + inner_pad_h, bar_y, max_tw, bar_h, C_CARD_BG, 2)
         if has_data and max_slot_wpm > 0 then
@@ -1164,10 +1287,10 @@ local function renderCircadianStrip(bb, cx, circ_y, cw, scale, faces, heights, c
     return card_h
 end
 
-function WPMGraphWidget:renderDetailsCircadian(bb, cx, circ_y, cw, scale, faces, heights)
+function WPMGraphWidget:renderDetailsCircadian(bb, cx, circ_y, cw, scale, faces, heights, rows, card_h)
     local m = self.metrics or {}
     return renderCircadianStrip(bb, cx, circ_y, cw, scale, faces, heights,
-        m.circadian or {}, m.peak_circadian, T("CIRCADIAN VELOCITY PROFILE"))
+        m.circadian or {}, m.peak_circadian, T("CIRCADIAN VELOCITY PROFILE"), rows, card_h)
 end
 
 function WPMGraphWidget:renderDetailsTable(bb, cx, table_card_y, cw, table_card_h, scale, faces, heights)
@@ -1242,16 +1365,8 @@ function WPMGraphWidget:renderDetailsTable(bb, cx, table_card_y, cw, table_card_
     local row_step_h = body_h + math.floor(8 * scale)
     local max_visible = math.max(1, math.floor(avail_list_h / row_step_h))
 
-    local start_idx = 1
-    local end_idx = #rows
-    if #rows > max_visible then
-        start_idx = math.max(1, current_row_idx - math.floor(max_visible / 2))
-        end_idx = start_idx + max_visible - 1
-        if end_idx > #rows then
-            end_idx = #rows
-            start_idx = math.max(1, end_idx - max_visible + 1)
-        end
-    end
+    local start_idx, end_idx = tableWindow(self, #rows, max_visible,
+        current_row_idx - math.floor(max_visible / 2))
 
     local tbl_hdr
     if #rows > max_visible then
@@ -1261,7 +1376,7 @@ function WPMGraphWidget:renderDetailsTable(bb, cx, table_card_y, cw, table_card_
     else
         tbl_hdr = string.format(T("CHAPTER BREAKDOWN (%d CHAPTERS)"), #rows)
     end
-    drawTextTop(bb, tx, ty, label_face, truncateTextToWidth(tbl_hdr, label_face, tw), C_BLACK)
+    drawTextFit(bb, tx, ty, label_face, tbl_hdr, tw, C_BLACK)
 
     local function drawRightAligned(x_left, col_w, top, face, str)
         local text_w = measureText(face, str)
@@ -1331,52 +1446,53 @@ function WPMGraphWidget:renderDetailsFooter(bb, cx, est_card_y, cw, bottom_limit
         { label = T("RE-READ TIME (EXCLUDED)"),
           value = string.format("%d pgs · %s", rr.pages or 0, formatDurationShort((rr.seconds or 0) / 60)) },
         { label = T("ACTIVE CUTOFFS"),
-          value = string.format("%ds–%ds · %d–%d WPM", cut.min_s, cut.max_s, cut.min_wpm, cut.max_wpm) },
+          value = {
+              string.format("%ds–%ds · %d–%d WPM", cut.min_s, cut.max_s, cut.min_wpm, cut.max_wpm),
+              string.format("%d–%ds · %d–%d WPM", cut.min_s, cut.max_s, cut.min_wpm, cut.max_wpm),
+          } },
     }
 
-    for idx, col in ipairs(est_cols) do
+    for idx, col in ipairs(est_card_y and est_cols or {}) do
         local ex = cx + (idx - 1) * (est_col_w + est_gap)
         fillRoundedRect(bb, ex, est_card_y, est_col_w, est_card_h, C_CARD_BG, math.floor(8 * scale))
         strokeRoundedRect(bb, ex, est_card_y, est_col_w, est_card_h, 1, C_BORDER, math.floor(8 * scale))
         local max_col_w = est_col_w - est_pad_h * 2
-        local lbl = truncateTextToWidth(col.label, micro_face, max_col_w)
-        local val = truncateTextToWidth(col.value, est_val_face, max_col_w)
         local ey1 = est_card_y + est_pad_v
         local ey2 = ey1 + micro_h + est_line_gap
-        drawTextTop(bb, ex + est_pad_h, ey1, micro_face, lbl, C_BLACK)
-        drawTextTop(bb, ex + est_pad_h, ey2, est_val_face, val, C_BLACK)
+        drawTextFit(bb, ex + est_pad_h, ey1, micro_face, col.label, max_col_w, C_BLACK)
+        drawTextFit(bb, ex + est_pad_h, ey2, est_val_face, col.value, max_col_w, C_BLACK)
     end
 
-    local note = T("Showing circadian profile & chapter analytics  ·  Tap screen for Speed Curve  ·  Tap ✕ to close")
-    local note_trunc = truncateTextToWidth(note, micro_face, cw)
-    local note_w = measureText(micro_face, note_trunc)
-    drawTextTop(bb, cx + math.floor((cw - note_w) / 2), bottom_limit - micro_h, micro_face, note_trunc, C_BLACK)
+    local note = {
+        T("Showing circadian profile & chapter analytics  ·  Tap screen for Speed Curve  ·  Tap ✕ to close"),
+        T("Tap for Speed") .. "  ·  " .. T("✕ to close"),
+    }
+    if self.table_view then
+        note = {
+            T("Swipe up or down for more chapters") .. "  ·  " .. T("Tap screen for Speed Curve") .. "  ·  " .. T("Tap ✕ to close"),
+            T("Swipe up or down for more chapters") .. "  ·  " .. T("✕ to close"),
+        }
+    end
+    drawTextFit(bb, cx, bottom_limit - micro_h, micro_face, note, cw, C_BLACK, "center")
 end
 
 function WPMGraphWidget:renderDetailsTab(bb, cx, top_y, cw, bottom_limit, scale, faces, heights)
     local section_gap = math.floor(10 * scale)
 
     local kpi_h = self:renderDetailsKPIs(bb, cx, top_y, cw, scale, faces, heights)
-    local circ_y = top_y + kpi_h + section_gap
-    local circ_h = self:renderDetailsCircadian(bb, cx, circ_y, cw, scale, faces, heights)
+    local tbl, circ, side, est_card_y, est_card_h = layoutPanels(cx, cw, top_y + kpi_h + section_gap,
+        bottom_limit, scale, heights, section_gap,
+        circadianHeight(scale, heights, 1), circadianHeight(scale, heights, 2), true)
 
-    local est_pad_v = math.floor(8 * scale)
-    local est_line_gap = math.floor(4 * scale)
-    local est_card_h = est_pad_v * 2 + heights.micro + heights.est_val + est_line_gap
-    local footer_h = heights.micro + math.floor(2 * scale)
-
-    local est_card_y = bottom_limit - footer_h - section_gap - est_card_h
-    local table_card_y = circ_y + circ_h + section_gap
-    local table_card_h = math.max(math.floor(90 * scale), est_card_y - section_gap - table_card_y)
-
-    self:renderDetailsTable(bb, cx, table_card_y, cw, table_card_h, scale, faces, heights)
+    self:renderDetailsCircadian(bb, circ.x, circ.y, circ.w, scale, faces, heights, side and 2 or 1, circ.h)
+    self:renderDetailsTable(bb, tbl.x, tbl.y, tbl.w, tbl.h, scale, faces, heights)
     self:renderDetailsFooter(bb, cx, est_card_y, cw, bottom_limit, scale, faces, heights, est_card_h)
 end
 
 function WPMGraphWidget:renderGraph(bb, x, y)
     local sw = self.dimen.w
     local sh = self.dimen.h
-    local scale = Screen:scaleBySize(1)
+    local scale = Screen:scaleBySize(100) / 100
 
     local outer_margin = math.floor(8 * scale)
     local pad = math.floor(14 * scale)
@@ -1437,43 +1553,19 @@ function WPMGraphWidget:renderGraph(bb, x, y)
     drawLine(bb, btn_cx - arm, btn_cy + arm, btn_cx + arm, btn_cy - arm, x_thick, C_BLACK)
 
     local wide_header = cw >= math.floor(460 * scale)
-    local tab_gap = math.floor((wide_header and 6 or 4) * scale)
-    local tab_pad_h = math.floor((wide_header and 10 or 7) * scale)
-    local tab_h = math.max(math.floor(28 * scale), heights.label + math.floor(12 * scale))
-    local tab_y = cy + math.floor((close_btn_size - tab_h) / 2)
+    self.tab1_rect, self.tab2_rect = drawHeaderTabs(bb, close_x, cy, close_btn_size, scale, faces, heights,
+        wide_header and T("1 · Speed Curve") or T("1 · Speed"),
+        wide_header and T("2 · Circadian & Chapters") or T("2 · Details"),
+        self.active_tab, wide_header)
 
-    local tab2_lbl = wide_header and T("2 · Circadian & Chapters") or T("2 · Details")
-    local tab1_lbl = wide_header and T("1 · Speed Curve") or T("1 · Speed")
-    local tab2_w = measureText(faces.label, tab2_lbl) + tab_pad_h * 2
-    local tab1_w = measureText(faces.label, tab1_lbl) + tab_pad_h * 2
-
-    local tab2_x = close_x - math.floor(8 * scale) - tab2_w
-    local tab1_x = tab2_x - tab_gap - tab1_w
-
-    self.tab1_rect = { x = tab1_x, y = cy, w = tab1_w, h = close_btn_size }
-    self.tab2_rect = { x = tab2_x, y = cy, w = tab2_w, h = close_btn_size }
-
-    local function drawTabPill(tx, tw, lbl, is_active)
-        fillRoundedRect(bb, tx, tab_y, tw, tab_h, is_active and C_BLACK or C_CARD_BG, math.floor(7 * scale))
-        strokeRoundedRect(bb, tx, tab_y, tw, tab_h, 1, is_active and C_BLACK or C_BORDER, math.floor(7 * scale))
-        local lw = measureText(faces.label, lbl)
-        drawTextTop(bb, tx + math.floor((tw - lw) / 2), tab_y + math.floor((tab_h - heights.label) / 2),
-            faces.label, lbl, is_active and C_WHITE or C_BLACK)
-    end
-
-    drawTabPill(tab1_x, tab1_w, tab1_lbl, self.active_tab == 1)
-    drawTabPill(tab2_x, tab2_w, tab2_lbl, self.active_tab == 2)
-
-    local header_max_w = math.max(60, tab1_x - cx - math.floor(10 * scale))
-    local header_title_str = truncateTextToWidth(T("Reading Analytics"), faces.title, header_max_w)
-    drawTextTop(bb, cx, cy, faces.title, header_title_str, C_BLACK)
+    local header_max_w = math.max(60, self.tab1_rect.x - cx - math.floor(10 * scale))
+    drawTextFit(bb, cx, cy, faces.title, T("Reading Analytics"), header_max_w, C_BLACK)
 
     local subtitle_raw = (self.title ~= "" and self.title or T("Current Book"))
     if self.author and self.author ~= "" then
         subtitle_raw = subtitle_raw .. "  ·  " .. self.author
     end
-    local subtitle_str = truncateTextToWidth(subtitle_raw, faces.sub, header_max_w)
-    drawTextTop(bb, cx, cy + heights.title + header_gap, faces.sub, subtitle_str, C_BLACK)
+    drawTextFit(bb, cx, cy + heights.title + header_gap, faces.sub, subtitle_raw, header_max_w, C_BLACK)
 
     local header_bottom = cy + close_btn_size + math.floor(8 * scale)
     bb:paintRect(cx, header_bottom, cw, 1, C_BORDER)
@@ -1527,6 +1619,7 @@ local WPMLifetimeWidget = InputContainer:extend{
     plugin = nil,
     current_book_key = "",
     active_tf = "all",
+    active_tab = 1,
     data = nil,
     covers_fullscreen = true,
 }
@@ -1536,7 +1629,7 @@ function WPMLifetimeWidget:init()
         x = 0,
         y = 0,
         w = Screen:getWidth(),
-        h = Screen:getHeight(),
+        h = self.nav and self.nav.pageHeight() or Screen:getHeight(),
     }
     self.close_rect = { x = self.dimen.w - 60, y = 0, w = 60, h = 60 }
     self.render_failed = false
@@ -1562,6 +1655,7 @@ function WPMLifetimeWidget:init()
     if not self.data and self.plugin then
         self:loadTimeframe(self.active_tf)
     end
+    if self.nav then self.nav.attach(self, "speed_all") end
 end
 
 function WPMLifetimeWidget:getSize()
@@ -1586,6 +1680,7 @@ end
 
 function WPMLifetimeWidget:loadTimeframe(tf_id)
     self.active_tf = tf_id or "all"
+    self.table_start = nil
     local days = self:getDaysForTf(self.active_tf)
     if self.plugin then
         self.data = self.plugin:queryLifetimeWindow(days)
@@ -1613,6 +1708,16 @@ function WPMLifetimeWidget:stepTimeframe(delta)
     self:selectTimeframe(LIFETIME_TIMEFRAMES[next_idx].id)
 end
 
+function WPMLifetimeWidget:switchTab(tab_idx)
+    if self.active_tab ~= tab_idx then
+        self.active_tab = tab_idx
+        self.table_view = nil -- set again when a table is drawn
+        UIManager:setDirty(self, function()
+            return "ui", self.dimen
+        end)
+    end
+end
+
 function WPMLifetimeWidget:onTapAction(_arg, ges)
     if self.render_failed then
         return self:onClose()
@@ -1621,6 +1726,14 @@ function WPMLifetimeWidget:onTapAction(_arg, ges)
         local px, py = ges.pos.x, ges.pos.y
         if pointInRect(px, py, self.close_rect) then
             return self:onClose()
+        end
+        if pointInRect(px, py, self.tab1_rect) then
+            self:switchTab(1)
+            return true
+        end
+        if pointInRect(px, py, self.tab2_rect) then
+            self:switchTab(2)
+            return true
         end
         if self.tf_rects then
             for tf_id, rect in pairs(self.tf_rects) do
@@ -1631,7 +1744,7 @@ function WPMLifetimeWidget:onTapAction(_arg, ges)
             end
         end
     end
-    self:stepTimeframe(1)
+    self:switchTab(self.active_tab == 1 and 2 or 1)
     return true
 end
 
@@ -1647,6 +1760,7 @@ function WPMLifetimeWidget:onSwipeAction(_arg, ges)
             self:stepTimeframe(-1)
             return true
         end
+        pageTable(self, ges.direction)
     end
     return true
 end
@@ -1714,16 +1828,12 @@ function WPMLifetimeWidget:renderKPIs(bb, cx, kpi_y, cw, scale, faces, heights, 
         strokeRoundedRect(bb, kx, kpi_y, card_w, kpi_h, 1, C_BORDER, math.floor(8 * scale))
 
         local max_text_w = card_w - kpi_pad_h * 2
-        local lbl = truncateTextToWidth(kpi.label, micro_face, max_text_w)
-        local val = truncateTextToWidth(kpi.value, kpi_val_face, max_text_w)
-        local sub = truncateTextToWidth(kpi.sub, micro_face, max_text_w)
-
         local y1 = kpi_y + kpi_pad_v
         local y2 = y1 + micro_h + kpi_line_gap
         local y3 = y2 + kpi_val_h + kpi_line_gap
-        drawTextTop(bb, kx + kpi_pad_h, y1, micro_face, lbl, C_BLACK)
-        drawTextTop(bb, kx + kpi_pad_h, y2, kpi_val_face, val, C_BLACK)
-        drawTextTop(bb, kx + kpi_pad_h, y3, micro_face, sub, C_BLACK)
+        drawTextFit(bb, kx + kpi_pad_h, y1, micro_face, kpi.label, max_text_w, C_BLACK)
+        drawTextFit(bb, kx + kpi_pad_h, y2, kpi_val_face, kpi.value, max_text_w, C_BLACK)
+        drawTextFit(bb, kx + kpi_pad_h, y3, micro_face, kpi.sub, max_text_w, C_BLACK)
     end
 
     return kpi_h
@@ -1745,23 +1855,20 @@ function WPMLifetimeWidget:renderVelocityChart(bb, cx, chart_y, cw, chart_h, sca
 
     local title_txt = string.format(T("READING VELOCITY TIMELINE (%d ACTIVE %s)"),
         #daily, #daily == 1 and T("DAY") or T("DAYS"))
-    drawTextTop(bb, cx + chart_pad, title_y, label_face,
-        truncateTextToWidth(title_txt, label_face, cw - chart_pad * 2), C_BLACK)
+    drawTextFit(bb, cx + chart_pad, title_y, label_face, title_txt, cw - chart_pad * 2, C_BLACK)
 
     if #daily == 0 then
         local empty_msg = T("No pages logged in this timeframe. Tap another period pill above to view history.")
-        local trunc_msg = truncateTextToWidth(empty_msg, faces.body, cw - chart_pad * 2)
-        local ew = measureText(faces.body, trunc_msg)
-        drawTextTop(bb, cx + math.floor((cw - ew) / 2),
-            chart_y + math.floor((chart_h - heights.body) / 2), faces.body, trunc_msg, C_BLACK)
+        drawTextFit(bb, cx + chart_pad, chart_y + math.floor((chart_h - heights.body) / 2),
+            faces.body, { empty_msg, T("No pages logged in this timeframe.") }, cw - chart_pad * 2, C_BLACK, "center")
         return
     end
 
     local legend_y = title_y + label_h + math.floor(7 * scale)
     local leg_items = {
-        { kind = "trend", text = T("Smoothed WPM trend") },
-        { kind = "bar",   text = T("Daily / bucket WPM") },
-        { kind = "avg",   text = string.format(T("Period avg (%d WPM)"), d.wpm_agg or 0) },
+        { kind = "trend", text = { T("Smoothed WPM trend"), T("Trend") } },
+        { kind = "bar",   text = { T("Daily / bucket WPM"), T("Daily") } },
+        { kind = "avg",   text = { string.format(T("Period avg (%d WPM)"), d.wpm_agg or 0), T("Average") } },
     }
     local leg_area_x = cx + chart_pad
     local leg_area_w = cw - chart_pad * 2
@@ -1793,8 +1900,7 @@ function WPMLifetimeWidget:renderVelocityChart(bb, cx, chart_y, cw, chart_h, sca
         end
         local text_x = col_x + swatch_w + swatch_text_gap
         local max_leg_txt_w = leg_col_w - swatch_w - swatch_text_gap - math.floor(6 * scale)
-        local leg_lbl = truncateTextToWidth(item.text, micro_face, max_leg_txt_w)
-        drawTextTop(bb, text_x, legend_y, micro_face, leg_lbl, C_BLACK)
+        drawTextFit(bb, text_x, legend_y, micro_face, item.text, max_leg_txt_w, C_BLACK)
     end
 
     -- Downsample into up to 50 chronological day buckets if needed
@@ -2051,18 +2157,18 @@ function WPMLifetimeWidget:renderBooksTable(bb, cx, tbl_y, cw, tbl_h, scale, fac
     local row_step_h  = body_h + math.floor(7 * scale)
     local max_visible = math.max(1, math.floor(avail_h / row_step_h))
 
-    local visible_count = math.min(#books, max_visible)
+    local start_idx, end_idx = tableWindow(self, #books, max_visible, 1)
     local tbl_hdr
     if #books == 0 then
         tbl_hdr = T("BOOKS IN PERIOD (0 BOOKS)")
-    elseif #books > visible_count then
-        tbl_hdr = string.format(T("BOOKS IN PERIOD (TOP %d OF %d BY RECENT)"), visible_count, #books)
+    elseif #books > max_visible then
+        tbl_hdr = string.format(T("BOOKS IN PERIOD (%d–%d OF %d, NEWEST FIRST)"), start_idx, end_idx, #books)
     elseif #books == 1 then
         tbl_hdr = T("BOOKS IN PERIOD (1 BOOK)")
     else
         tbl_hdr = string.format(T("BOOKS IN PERIOD (%d BOOKS)"), #books)
     end
-    drawTextTop(bb, tx, ty, label_face, truncateTextToWidth(tbl_hdr, label_face, tw), C_BLACK)
+    drawTextFit(bb, tx, ty, label_face, tbl_hdr, tw, C_BLACK)
 
     local function drawRightAligned(x_left, col_w, top, face, str)
         local text_w = measureText(face, str)
@@ -2085,9 +2191,9 @@ function WPMLifetimeWidget:renderBooksTable(bb, cx, tbl_y, cw, tbl_h, scale, fac
         return
     end
 
-    for idx = 1, visible_count do
+    for idx = start_idx, end_idx do
         local bk = books[idx]
-        local vis_i = idx - 1
+        local vis_i = idx - start_idx
         local ry = list_top_y + vis_i * row_step_h
         local is_curr = (bk.book_key == self.current_book_key)
 
@@ -2165,29 +2271,34 @@ function WPMLifetimeWidget:renderFooterStrip(bb, cx, est_card_y, cw, bottom_limi
         third_col,
     }
 
-    for idx, col in ipairs(est_cols) do
+    for idx, col in ipairs(est_card_y and est_cols or {}) do
         local ex = cx + (idx - 1) * (est_col_w + est_gap)
         fillRoundedRect(bb, ex, est_card_y, est_col_w, est_card_h, C_CARD_BG, math.floor(8 * scale))
         strokeRoundedRect(bb, ex, est_card_y, est_col_w, est_card_h, 1, C_BORDER, math.floor(8 * scale))
         local max_col_w = est_col_w - est_pad_h * 2
-        local lbl = truncateTextToWidth(col.label, micro_face, max_col_w)
-        local val = truncateTextToWidth(col.value, est_val_face, max_col_w)
         local ey1 = est_card_y + est_pad_v
         local ey2 = ey1 + micro_h + est_line_gap
-        drawTextTop(bb, ex + est_pad_h, ey1, micro_face, lbl, C_BLACK)
-        drawTextTop(bb, ex + est_pad_h, ey2, est_val_face, val, C_BLACK)
+        drawTextFit(bb, ex + est_pad_h, ey1, micro_face, col.label, max_col_w, C_BLACK)
+        drawTextFit(bb, ex + est_pad_h, ey2, est_val_face, col.value, max_col_w, C_BLACK)
     end
 
-    local note = T("Tap a timeframe pill or swipe left/right to switch range  ·  Tap ✕ to close")
-    local note_trunc = truncateTextToWidth(note, micro_face, cw)
-    local note_w = measureText(micro_face, note_trunc)
-    drawTextTop(bb, cx + math.floor((cw - note_w) / 2), bottom_limit - micro_h, micro_face, note_trunc, C_BLACK)
+    local note = {
+        T("Tap a timeframe pill or swipe left/right to switch range  ·  Tap ✕ to close"),
+        T("Swipe left/right to switch range") .. "  ·  " .. T("✕ to close"),
+    }
+    if self.table_view then
+        note = {
+            T("Swipe up or down for more books") .. "  ·  " .. T("Swipe left/right to switch range") .. "  ·  " .. T("Tap ✕ to close"),
+            T("Swipe up or down for more books") .. "  ·  " .. T("✕ to close"),
+        }
+    end
+    drawTextFit(bb, cx, bottom_limit - micro_h, micro_face, note, cw, C_BLACK, "center")
 end
 
 function WPMLifetimeWidget:renderDashboard(bb, x, y)
     local sw = self.dimen.w
     local sh = self.dimen.h
-    local scale = Screen:scaleBySize(1)
+    local scale = Screen:scaleBySize(100) / 100
 
     local outer_margin = math.floor(8 * scale)
     local pad = math.floor(14 * scale)
@@ -2253,26 +2364,29 @@ function WPMLifetimeWidget:renderDashboard(bb, x, y)
         wpm_agg = 0, daily_series = {}, circadian = {}, books = {},
     }
     local _days, tf_label = self:getDaysForTf(self.active_tf)
-    local header_max_w = math.max(80, close_x - cx - math.floor(12 * scale))
-    drawTextTop(bb, cx, cy, faces.title,
-        truncateTextToWidth(T("Cross-Book Lifetime Ledger"), faces.title, header_max_w), C_BLACK)
+    self.tab1_rect, self.tab2_rect = drawHeaderTabs(bb, close_x, cy, close_btn_size, scale, faces, heights,
+        T("1 · Speed"), T("2 · Books"), self.active_tab, false)
+    local header_max_w = math.max(80, self.tab1_rect.x - cx - math.floor(12 * scale))
+    drawTextFit(bb, cx, cy, faces.title, T("Cross-Book Lifetime Ledger"), header_max_w, C_BLACK)
 
     local sub_text
     if self.active_tf == "all" then
-        sub_text = string.format(T("All-Time Library  ·  %d %s  ·  %s words logged"),
-            d.books_count or 0,
-            d.books_count == 1 and T("book") or T("books"),
-            formatCommaInt(d.total_words or 0))
+        local books_txt = string.format("%d %s", d.books_count or 0, d.books_count == 1 and T("book") or T("books"))
+        local words_txt = formatCommaInt(d.total_words or 0)
+        sub_text = {
+            string.format(T("All-Time Library  ·  %s  ·  %s words logged"), books_txt, words_txt),
+            string.format(T("%s  ·  %s words"), books_txt, words_txt),
+        }
     else
-        sub_text = string.format(T("Window: Last %s (since %s)  ·  %d %s  ·  %s words"),
-            tf_label,
-            d.cutoff_day or "",
-            d.books_count or 0,
-            d.books_count == 1 and T("book") or T("books"),
-            formatCommaInt(d.total_words or 0))
+        local books_txt = string.format("%d %s", d.books_count or 0, d.books_count == 1 and T("book") or T("books"))
+        local words_txt = formatCommaInt(d.total_words or 0)
+        sub_text = {
+            string.format(T("Window: Last %s (since %s)  ·  %s  ·  %s words"), tf_label, d.cutoff_day or "", books_txt, words_txt),
+            string.format(T("Last %s  ·  %s  ·  %s words"), tf_label, books_txt, words_txt),
+            string.format(T("%s  ·  %s words"), books_txt, words_txt),
+        }
     end
-    drawTextTop(bb, cx, cy + heights.title + header_gap, faces.sub,
-        truncateTextToWidth(sub_text, faces.sub, header_max_w), C_BLACK)
+    drawTextFit(bb, cx, cy + heights.title + header_gap, faces.sub, sub_text, header_max_w, C_BLACK)
 
     -- Interactive 6-Pill Timeframe Selector Strip
     local pill_bar_y = cy + close_btn_size + math.floor(8 * scale)
@@ -2305,37 +2419,27 @@ function WPMLifetimeWidget:renderDashboard(bb, x, y)
     -- 1. Top 4-Card KPI Strip
     local kpi_h = self:renderKPIs(bb, cx, top_y, cw, scale, faces, heights, d)
 
-    -- 2. Bottom Footer Strip (fixed from bottom_limit upward)
-    local est_pad_v = math.floor(8 * scale)
-    local est_line_gap = math.floor(4 * scale)
-    local est_card_h = est_pad_v * 2 + heights.micro + heights.est_val + est_line_gap
-    local footer_h = heights.micro + math.floor(2 * scale)
-    local est_card_y = bottom_limit - footer_h - section_gap - est_card_h
+    -- 2. The space below them: books on one tab, charts on the other
+    local mid_y = top_y + kpi_h + section_gap
+    local tbl, _none, side, est_card_y, est_card_h
+    if self.active_tab == 2 then
+        tbl, _none, side, est_card_y, est_card_h = layoutPanels(cx, cw, mid_y,
+            bottom_limit, scale, heights, section_gap, -section_gap, math.floor(150 * scale))
+        self:renderBooksTable(bb, cx, mid_y, cw, tbl.h, scale, faces, heights, d)
+    else
+        local circ_hdr = (self.active_tf == "all")
+            and T("ALL-TIME CIRCADIAN VELOCITY")
+            or string.format(T("%s CIRCADIAN VELOCITY"), string.upper(tf_label))
+        local chart, circ
+        chart, circ, side, est_card_y, est_card_h = layoutPanels(cx, cw, mid_y,
+            bottom_limit, scale, heights, section_gap,
+            circadianHeight(scale, heights, 1), circadianHeight(scale, heights, 2))
+        self:renderVelocityChart(bb, chart.x, chart.y, chart.w, chart.h, scale, faces, heights, d)
+        renderCircadianStrip(bb, circ.x, circ.y, circ.w, scale, faces, heights,
+            d.circadian or {}, d.peak_circadian, circ_hdr, side and 2 or 1, circ.h)
+    end
 
-    -- 3. Books in Period Table (above bottom strip)
-    local num_book_rows = math.max(1, math.min(4, #(d.books or {})))
-    local t_pad = math.floor(11 * scale)
-    local row_step_h = heights.body + math.floor(7 * scale)
-    local tbl_h = t_pad * 2 + (heights.label + math.floor(5 * scale)) + (heights.label + math.floor(5 * scale))
-        + math.floor(6 * scale) + (num_book_rows * row_step_h)
-    local tbl_y = est_card_y - section_gap - tbl_h
-
-    -- 4. Circadian Strip (above books table)
-    local circ_hdr = (self.active_tf == "all")
-        and T("ALL-TIME CIRCADIAN VELOCITY")
-        or string.format(T("%s CIRCADIAN VELOCITY"), string.upper(tf_label))
-    local circ_dummy_h = math.floor(10 * scale) * 2 + heights.label + math.floor(7 * scale)
-        + (math.floor(7 * scale) * 2 + heights.micro * 2 + heights.est_val + math.max(5, math.floor(5 * scale)) + math.floor(3 * scale) * 3)
-    local circ_y = tbl_y - section_gap - circ_dummy_h
-
-    -- 5. Daily Velocity Timeline Chart fills remaining central space
-    local chart_y = top_y + kpi_h + section_gap
-    local chart_h = math.max(math.floor(120 * scale), circ_y - section_gap - chart_y)
-
-    self:renderVelocityChart(bb, cx, chart_y, cw, chart_h, scale, faces, heights, d)
-    renderCircadianStrip(bb, cx, circ_y, cw, scale, faces, heights,
-        d.circadian or {}, d.peak_circadian, circ_hdr)
-    self:renderBooksTable(bb, cx, tbl_y, cw, tbl_h, scale, faces, heights, d)
+    -- 3. Bottom cards, if there is room, and the note
     self:renderFooterStrip(bb, cx, est_card_y, cw, bottom_limit, scale, faces, heights, est_card_h, d)
 end
 
@@ -4526,6 +4630,11 @@ function WPMTracker:onCloseDocument()
     self.page_start_time = nil
 end
 
+-- The page switcher shared with the Reading insights pages, if that plugin is on.
+function WPMTracker:getNav()
+    return self.ui.readinginsights and self.ui.readinginsights.nav
+end
+
 function WPMTracker:showDashboard(initial_tab)
     local s = self:getFilteredStats()
     if not s or #s.page_history == 0 then
@@ -4544,6 +4653,7 @@ function WPMTracker:showDashboard(initial_tab)
     local total_pages = self:getPageCountSafe()
 
     local graph_widget = WPMGraphWidget:new{
+        nav = self:getNav(),
         title = self:getBookTitle(),
         author = self:getBookAuthor(),
         stats = s,
@@ -4592,6 +4702,7 @@ function WPMTracker:showLifetimeLedger(initial_tf)
     end
 
     local lifetime_widget = WPMLifetimeWidget:new{
+        nav = self:getNav(),
         plugin = self,
         current_book_key = self:getBookLedgerKey(),
         active_tf = tf,

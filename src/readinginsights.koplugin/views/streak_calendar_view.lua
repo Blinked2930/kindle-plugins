@@ -50,6 +50,7 @@ local InfoMessage = require("ui/widget/infomessage")
 -- Locale/Colors/Fonts/UI/Data/Prefs the insights view uses, so this popup
 -- reads the same colors, fonts and reading data.
 local deps = ...
+local Nav = deps.Nav
 local Locale, Colors, Fonts, UI, Data, Prefs, VS, BookList =
     deps.Locale, deps.Colors, deps.Fonts, deps.UI, deps.Data, deps.Prefs, deps.VS, deps.BookList
 local T = require("ffi/util").template
@@ -998,7 +999,7 @@ local StreakDatePopup = InputContainer:extend{
 }
 
 function StreakDatePopup:init()
-    self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
+    self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Nav.pageHeight() }
     if Device:isTouchDevice() then
         self.ges_events.Tap   = { GestureRange:new{ ges = "tap",   range = self.dimen } }
         self.ges_events.Swipe = { GestureRange:new{ ges = "swipe", range = self.dimen } }
@@ -1008,6 +1009,7 @@ function StreakDatePopup:init()
     end
     self.month_index = self.month_index or 1
     self:_rebuild()
+    Nav.attach(self, "streak")
 end
 
 function StreakDatePopup:_centeredRect(widget)
@@ -1319,7 +1321,7 @@ local function showStreaksPopup(streaks)
     local inner_padding = Size.padding.large
     local column_gap = Size.padding.large
     local screen_w = Screen:getWidth()
-    local screen_h = Screen:getHeight()
+    local screen_h = Nav.pageHeight()
 
     -- Fixed 94%-of-screen-wide box, like the book progress calendar and the
     -- reading heatmap.

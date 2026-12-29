@@ -60,7 +60,30 @@ function Shelfmark:isAutomatic()
     return G_reader_settings:nilOrTrue("shelfmark_auto_sync")
 end
 
+-- For the library's owner, KOReader's own Progress sync is part of the same
+-- setup, so its settings are shown in here instead of as a second row in Tools.
+-- Everyone else may use it with some other server, so theirs stays put.
+function Shelfmark:adoptProgressSync(menu_items)
+    local kosync = self.ui.kosync
+    local account = self:account()
+    if not (kosync and kosync.addToMainMenu and account and account.role == "owner") then return end
+    if not self.add_progress_menu then
+        -- It may be asked for its row after us, so it stops adding one itself.
+        self.add_progress_menu = kosync.addToMainMenu
+        kosync.addToMainMenu = function() end
+    end
+    menu_items.progress_sync = nil
+end
+
+function Shelfmark:progressSyncItem()
+    if not self.add_progress_menu then return end
+    local items = {}
+    self.add_progress_menu(self.ui.kosync, items)
+    return items.progress_sync
+end
+
 function Shelfmark:addToMainMenu(menu_items)
+    self:adoptProgressSync(menu_items)
     menu_items.shelfmark = {
         text = _("Shelfmark"),
         sorting_hint = "tools",
@@ -70,6 +93,7 @@ end
 
 function Shelfmark:menuItems()
     local account = self:account()
+    local progress_item = self:progressSyncItem()
     if not account then
         return {
             {
@@ -82,6 +106,7 @@ function Shelfmark:menuItems()
                 help_text = _("For the owner of a Shelfmark library. Gets books, and keeps highlights, notes, status and reading time in step."),
                 callback = function() self:connectOwner() end,
             },
+            progress_item, -- still here if you disconnect while a book is open
         }
     end
     local items = {
@@ -118,6 +143,7 @@ function Shelfmark:menuItems()
             callback = function() G_reader_settings:flipNilOrTrue("shelfmark_auto_sync") end,
         })
     end
+    if progress_item then table.insert(items, progress_item) end
     table.insert(items, {
         text_func = function() return T(_("Download folder: %1"), self:booksFolder()) end,
         keep_menu_open = true,

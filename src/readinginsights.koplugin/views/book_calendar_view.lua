@@ -41,6 +41,7 @@ local Screen          = Device.screen
 
 -- Shared modules, passed in as one named table by main.lua (see there).
 local deps = ...
+local Nav = deps.Nav
 local Locale, Colors, Fonts, Prefs, BookProgress, UI, CalendarData, VS =
     deps.Locale, deps.Colors, deps.Fonts, deps.Prefs, deps.BookProgress,
     deps.UI, deps.CalendarData, deps.VS
@@ -580,7 +581,7 @@ local BookCalendarPopup = InputContainer:extend{
 
 function BookCalendarPopup:init()
     local screen_w = Screen:getWidth()
-    local screen_h = Screen:getHeight()
+    local screen_h = Nav.pageHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h }
 
     if Device:isTouchDevice() then
@@ -592,6 +593,7 @@ function BookCalendarPopup:init()
     end
 
     self:_rebuild()
+    Nav.attach(self, "book_calendar")
 end
 
 function BookCalendarPopup:_rebuild()
@@ -600,7 +602,7 @@ function BookCalendarPopup:_rebuild()
     local section_font = Fonts.getFace("stats_section")
 
     local screen_w = Screen:getWidth()
-    local screen_h = Screen:getHeight()
+    local screen_h = Nav.pageHeight()
     local inner_padding = Size.padding.large
 
     local is_hu = (getLangBase() == "hu")
@@ -977,7 +979,8 @@ function M.show(opts)
         local orig_onCloseWidget = popup.onCloseWidget
         popup.onCloseWidget = function(self_popup, ...)
             if orig_onCloseWidget then orig_onCloseWidget(self_popup, ...) end
-            opts.on_close()
+            -- Not when another page is taking this one's place.
+            if not Nav.switching then opts.on_close() end
         end
     end
 

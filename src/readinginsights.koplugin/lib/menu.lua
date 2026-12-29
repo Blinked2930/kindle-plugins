@@ -43,6 +43,7 @@ function M.build(self, deps)
           open = function() self:onShowBookCalendarPopup() end },
     }
 
+    -- The menu stays open underneath, so closing a page comes back to this list.
     local function buildPopupEntries()
         local items = {}
         local has_open_document = self:_hasOpenDocument()
@@ -51,7 +52,7 @@ function M.build(self, deps)
                 and (has_open_document or not e.book) then
                 table.insert(items, {
                     text = e.text,
-                    keep_menu_open = false,
+                    keep_menu_open = true,
                     callback = e.open,
                 })
             end
@@ -69,14 +70,14 @@ function M.build(self, deps)
                     end
                     return _("Show Reading speed graph (WPM)")
                 end,
-                keep_menu_open = false,
+                keep_menu_open = true,
                 callback = function()
                     self:sendEvent("ShowWPMGraph")
                 end,
             })
             table.insert(items, {
                 text = _("Show Book & chapter WPM"),
-                keep_menu_open = false,
+                keep_menu_open = true,
                 callback = function()
                     self:sendEvent("ShowWPMSummary")
                 end,
@@ -101,7 +102,7 @@ function M.build(self, deps)
             end
             table.insert(items, {
                 text = _("Show Page-by-page WPM log"),
-                keep_menu_open = false,
+                keep_menu_open = true,
                 callback = function()
                     self:sendEvent("ShowWPMPageLog")
                 end,
@@ -110,7 +111,7 @@ function M.build(self, deps)
         if wpm then
             table.insert(items, {
                 text = _("Show Reading speed for all books"),
-                keep_menu_open = false,
+                keep_menu_open = true,
                 callback = function()
                     self:sendEvent("ShowWPMLifetime")
                 end,
@@ -119,7 +120,7 @@ function M.build(self, deps)
         if wpm and has_open_document then
             table.insert(items, {
                 text = _("Export WPM log to CSV"),
-                keep_menu_open = false,
+                keep_menu_open = true,
                 callback = function()
                     self:sendEvent("ExportWPMCSV")
                 end,
@@ -128,7 +129,7 @@ function M.build(self, deps)
         if self.ui.groupsync and has_open_document then
             table.insert(items, {
                 text = _("Show Reading group"),
-                keep_menu_open = false,
+                keep_menu_open = true,
                 callback = function()
                     self:sendEvent("ShowReadingGroup")
                 end,
@@ -151,24 +152,28 @@ function M.build(self, deps)
             {
                 text = _("Current book (classic)"),
                 enabled_func = function() return self:_hasOpenDocument() end,
+                keep_menu_open = true,
                 callback = function()
                     self:sendEvent("ShowBookStats")
                 end,
             },
             {
                 text = _("Reading progress (last 7 days)"),
+                keep_menu_open = true,
                 callback = function()
                     self:sendEvent("ShowReaderProgress")
                 end,
             },
             {
                 text = _("Time range"),
+                keep_menu_open = true,
                 callback = function()
                     self:sendEvent("ShowTimeRange")
                 end,
             },
             {
                 text = _("Calendar view"),
+                keep_menu_open = true,
                 callback = function()
                     self:sendEvent("ShowCalendarView")
                 end,
@@ -176,6 +181,7 @@ function M.build(self, deps)
             {
                 text = _("Today's timeline"),
                 separator = true,
+                keep_menu_open = true,
                 callback = function()
                     self:sendEvent("ShowCalendarDayView")
                 end,

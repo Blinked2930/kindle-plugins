@@ -62,6 +62,7 @@ local Screen = Device.screen
 -- the view: the view opens M.Popup, so a require back into the view
 -- would be circular.
 local deps = ...
+local Nav = deps.Nav
 local Colors, Fonts, Locale, VS, UI, Data, Cache =
     deps.Colors, deps.Fonts, deps.Locale, deps.VS, deps.UI, deps.Data, deps.Cache
 local _ = Locale._
@@ -1388,7 +1389,7 @@ function M.buildHeatmapBoxContent(popup_self, periods_back, force_fresh)
         -- (the calendar popups apply it to the height in landscape too), so
         -- the box keeps a margin to the screen's edges instead of touching
         -- the bottom.
-        local target_h  = math.floor(Screen:getHeight() * 0.94)
+        local target_h  = math.floor(Nav.pageHeight() * 0.94)
         local min_cell  = Screen:scaleBySize(4)
         local min_width = math.floor(Screen:getWidth() * 0.4)
         for _pass = 1, 6 do
@@ -1422,7 +1423,7 @@ M.Popup = InputContainer:extend{
 
 function M.Popup:init()
     local screen_w = Screen:getWidth()
-    local screen_h = Screen:getHeight()
+    local screen_h = Nav.pageHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h }
 
     if Device:isTouchDevice() then
@@ -1435,6 +1436,7 @@ function M.Popup:init()
 
     self:_rebuild()
     self:_scheduleRevalidate()
+    Nav.attach(self, "heatmap")
 end
 
 function M.Popup:_rebuild(force_fresh)

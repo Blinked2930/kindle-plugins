@@ -125,6 +125,8 @@ local UI     = loadModule("lib/uikit.lua",  { Colors = Colors })
 local ViewSettings  = loadModule("lib/insights_settings.lua", { Prefs = Prefs })
 local InsightsCache = loadModule("lib/insights_cache.lua")
 
+local Nav           = loadModule("lib/nav.lua", { Locale = Locale, VS = ViewSettings })
+
 local ManualBooks   = loadModule("lib/manual_books.lua")
 local Ratings       = loadModule("lib/ratings.lua")
 local RatingDialog = loadModule("widgets/ratingdialog.lua", { Locale = Locale })
@@ -151,7 +153,7 @@ local Trend = loadModule("views/trend_view.lua",
     { Colors = Colors, Locale = Locale, VS = ViewSettings })
 local Heatmap = loadModule("views/heatmap_view.lua", {
     Colors = Colors, Fonts = Fonts, Locale = Locale, VS = ViewSettings, UI = UI,
-    Data = InsightsData, Cache = InsightsCache,
+    Data = InsightsData, Cache = InsightsCache, Nav = Nav,
 })
 local BookList = loadModule("views/booklist_view.lua", {
     Colors = Colors, Locale = Locale, VS = ViewSettings, UI = UI,
@@ -165,17 +167,17 @@ local RecordsData = loadModule("lib/records_data.lua", { StatsDb = StatsDb })
 local Achievements = loadModule("lib/achievements.lua",
     { StatsDb = StatsDb, RecordsData = RecordsData, Data = InsightsData, Locale = Locale })
 local AchievementsView = loadModule("views/achievements_view.lua",
-    { Achievements = Achievements, Locale = Locale, ListWidget = ListWidget })
+    { Achievements = Achievements, Locale = Locale, ListWidget = ListWidget, Nav = Nav })
 
 local StreakCalendar = loadModule("views/streak_calendar_view.lua", {
     Locale = Locale, Colors = Colors, Fonts = Fonts, UI = UI,
     Data = InsightsData, Prefs = Prefs, VS = ViewSettings,
-    BookList = BookList,
+    BookList = BookList, Nav = Nav,
 })
 
 local Records = loadModule("views/records_view.lua", {
     Locale = Locale, Colors = Colors, Fonts = Fonts, PopupUtil = PopupUtil,
-    RecordsData = RecordsData,
+    RecordsData = RecordsData, Nav = Nav,
 })
 
 local Insights = loadModule("views/insights_view.lua", {
@@ -183,18 +185,18 @@ local Insights = loadModule("views/insights_view.lua", {
     PopupUtil = PopupUtil, VS = ViewSettings, Cache = InsightsCache, UI = UI,
     Trend = Trend, Heatmap = Heatmap, BookList = BookList, Data = InsightsData,
     Manual = ManualBooks, Achievements = Achievements, AchievementsView = AchievementsView,
-    Prefs = Prefs, Streak = StreakCalendar, Records = Records,
+    Prefs = Prefs, Streak = StreakCalendar, Records = Records, Nav = Nav,
 })
 local BookCalendar = loadModule("views/book_calendar_view.lua", {
     Locale = Locale, Colors = Colors, Fonts = Fonts, Prefs = Prefs, VS = ViewSettings,
-    BookProgress = BookProgress, UI = UI, CalendarData = BookCalendarData,
+    BookProgress = BookProgress, UI = UI, CalendarData = BookCalendarData, Nav = Nav,
 })
 local StatsPopup = loadModule("views/book_stats_view.lua", {
     Locale = Locale, Colors = Colors, Fonts = Fonts, Prefs = Prefs,
     BookProgress = BookProgress, BookCalendar = BookCalendar,
     ChapterInfo = ChapterInfo, ChapterBar = ChapterBar, ProgressBar = ProgressBar,
     Donut = Donut, SkimBar = SkimBar, UI = UI,
-    BookStatsData = BookStatsData, VS = ViewSettings,
+    BookStatsData = BookStatsData, VS = ViewSettings, Nav = Nav,
 })
 local BookInfoData = loadModule("lib/bookinfo_data.lua",
     { Locale = Locale, BookStatsData = BookStatsData })
@@ -202,7 +204,7 @@ local CoverFrame   = loadModule("widgets/coverframe.lua")
 local BookInfo = loadModule("views/book_info_view.lua", {
     Locale = Locale, Colors = Colors, Fonts = Fonts, VS = ViewSettings,
     Data = BookInfoData, CoverFrame = CoverFrame,
-    Ratings = Ratings, RatingDialog = RatingDialog,
+    Ratings = Ratings, RatingDialog = RatingDialog, Nav = Nav,
 })
 BookList.bindBookInfo(BookInfo)
 local Updater = loadModule("lib/updater.lua", { Locale = Locale })
@@ -213,6 +215,7 @@ local Menu    = loadModule("lib/menu.lua", { Locale = Locale })
 local ReadingInsights = WidgetContainer:extend{
     name = "readinginsights",
     is_doc_only = false,
+    nav = Nav, -- wpmtracker.koplugin puts the page switcher on its own pages
 }
 
 function ReadingInsights:onDispatcherRegisterActions()
@@ -320,6 +323,7 @@ local function patchScreensaverMenuBuilder()
 end
 
 function ReadingInsights:init()
+    Nav.host = self
     if not _G._readinginsights_legacy_cleaned then
         _G._readinginsights_legacy_cleaned = true
         Updater.cleanupLegacyFiles()

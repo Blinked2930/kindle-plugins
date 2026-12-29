@@ -26,6 +26,7 @@ local UIManager   = require("ui/uimanager")
 
 -- Shared modules, passed in as one named table by main.lua (see there).
 local deps = ...
+local Nav = deps.Nav
 local Achievements, Locale, ListWidget =
     deps.Achievements, deps.Locale, deps.ListWidget
 local _ = Locale._
@@ -128,6 +129,7 @@ function M.show(on_close)
     end
 
     widget = ListWidget.new{
+        height           = Nav.pageHeight(),
         title            = title,
         item_table       = buildItems(),
         show_ok_cancel   = false,
@@ -159,6 +161,7 @@ function M.show(on_close)
             end)
         end,
     }
+    Nav.attach(widget, "achievements")
     UIManager:show(widget)
     return widget
 end
