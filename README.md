@@ -6,7 +6,7 @@ this page by itself, so there is nothing to download here by hand.
 - `testing.txt`: the version being tried out
 - `stable.txt`: the version everyone gets
 - `zips/`: the plugins, as source code
-- `src/`: the source of the updater, Reading insights, WPM Tracker, Shelfmark and Sleep screen clock, for working on them
+- `src/`: the source of the updater, Reading insights, WPM Tracker and Sleep screen clock, for working on them. Shelfmark's is in the `shelfmark` repository
 
 The updater only updates plugins you already have. To add or remove some, open
 **Plugin updates → Choose plugins** in KOReader.
