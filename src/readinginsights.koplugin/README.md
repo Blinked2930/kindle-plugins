@@ -1,0 +1,213 @@
+### 📊 Reading insights plugin
+
+<img width="255" height="340" alt="FileManager_2026-10-11_125526" src="https://github.com/user-attachments/assets/00326dea-6755-4487-ba47-2c33b77adac4" />
+<img width="255" height="340" alt="FileManager_2026-07-17_152344" src="https://github.com/user-attachments/assets/4a3d2fb9-cc51-4342-a952-36f23bb1925c" />
+<img width="255" height="340" alt="Reader_Sebastian Bergman 6  - Egyetlen igazsag - Hjorth, Michael   Rosenfeldt, Hans #p(458) epub_p222_2026-10-10_164231" src="https://github.com/user-attachments/assets/d180c3ae-e731-48c5-90be-0564d0bb2a3d" />
+
+<br/><br/>
+<img width="255" height="340" alt="Reader chapter view" src="https://github.com/user-attachments/assets/371b3119-119a-4ccb-9660-a63879996c48" />
+<img width="255" height="340" alt="FileManager_2026-10-10_164145" src="https://github.com/user-attachments/assets/57bd2fc4-29d7-4bd9-b56a-e4cef901a9b0" />
+<img width="255" height="340" alt="FileManager_2026-10-10_164210" src="https://github.com/user-attachments/assets/e1168ec4-9e7a-40f3-9ac4-693f13facbd2" />
+
+More screenshots
+
+<img width="192" height="256" alt="Book progress popup" src="https://github.com/user-attachments/assets/52f851b7-8955-4739-b3a7-96ff8c2cbfe6" />
+<img width="192" height="256" alt="FileManager_2026-10-10_164210" src="https://github.com/user-attachments/assets/e1168ec4-9e7a-40f3-9ac4-693f13facbd2" />
+<img width="192" height="256" alt="FileManager_2026-10-10_164220" src="https://github.com/user-attachments/assets/66805663-9ae3-43c3-bf71-877f1c6038ad" />
+<img width="192" height="256" alt="FileManager_2026-07-27_074133" src="https://github.com/user-attachments/assets/de2d7a78-a657-40cf-8628-f0787a827147" />
+<img width="192" height="256" alt="Reader_Sebastian Bergman 6  - Egyetlen igazsag - Hjorth, Michael   Rosenfeldt, Hans #p(458) epub_p222_2026-10-10_164254" src="https://github.com/user-attachments/assets/b887e10c-5a26-4177-88f6-ab938f6baf54" />
+
+
+A set of reading-stats popups powered by KOReader's own statistics database.
+Nothing to configure to get started — install it, and your reading history is
+there. Four popups, all reachable from *Tools → Reading insights*:
+
+## 📊 Reading insights
+
+A full-screen overview of your whole reading history.
+
+- **Last 7 days** — average time and pages per day; tap either to see its 8-week trend.
+- **Streaks** — current and best daily & weekly streaks; tap any of them (or
+  see the separate [Reading streak](#-reading-streak) popup below).
+- **Yearly & monthly** — hours/days read and pages, navigable by year; a
+  monthly bar chart you can tap to see the books behind each month.
+- **All-time totals** — cumulative hours and pages. Tap the "All time"
+  header for a GitHub-style **heatmap** and a **time-of-day** breakdown of when
+  you read (shown as a bar chart or an hour × weekday grid).
+- **Reading goal** — this year's finished books over your target (e.g. 24/30)
+  next to the percentage of the yearly goal reached (80%). Tap to see the
+  finished books; long-press to mark books finished, add books you read
+  elsewhere, or change the goal. A book counts as finished once its last
+  reading entry reaches 99% of the book.
+- **Achievements** — below the reading goal: how many achievements you've
+  earned, next to the name of the latest one. Tap to open the list.
+
+  The reading goal and the achievements can each be switched on or off
+  separately (Settings → Advanced settings → Reading insight popup); both
+  are on by default.
+
+**Controls:** swipe to change year, tap headers/bars to drill in, long-press
+the title bar to force a data reload.
+
+Available everywhere (book view and file manager).
+
+## 🔥 Reading streak
+
+Your current and best daily & weekly streaks in one popup, openable straight
+from *Tools → Reading insights → Show Reading streak* (or by tapping a streak
+in the Reading insights popup).
+
+- A **calendar** of your reading with the streaks marked — page back through
+  your whole history to your very first reading day.
+- **Current** and **best** streak side by side, each with its last read day
+  and days | weeks. Tap a days or weeks cell to see that streak's date range.
+
+The calendar's colours (daily-streak days and weekly-streak gap days) and its
+week-start day (Monday or Sunday) are configurable in Settings. Available
+everywhere.
+
+## 🏆 Records
+
+A compact card with your personal records and milestone progress:
+
+- **Most reading time in a day** and **most pages in a day**, each with the date
+- **Best daily streak**, with its start–end dates
+- **Last** and **next total-hours milestone**, with hours left to the next
+
+Milestone ladder (total hours): 1 → 5 → 10 → 25 → 50 → 100 → 250 → 500 →
+1000 → 2500 → 5000 → 10000.
+
+Tap / swipe / press any key to close. Available everywhere.
+
+## 🏅 Achievements
+
+Over 80 all-time achievements you unlock as you read — across books finished,
+reading time, pages, streaks, single-day feats, time of day, pace and variety.
+A few examples:
+
+- **First book** — finish your first book
+- **100 hours** — read for 100 hours in total
+- **Weekly streak** — read on 7 days in a row
+- **Night owl** — read between midnight and 4 a.m.
+
+Open the list from the Achievements cell, or via *Tools → Reading insights →
+Show Achievements*. Newly earned ones are marked with a **★** until you open
+the list. Once unlocked, an achievement is never lost. Available everywhere.
+
+## 📖 Book progress
+
+A per-book overlay for the book you're currently reading:
+
+- **Progress** — pages/percentage read, plus pages remaining
+- **Pace** — your average reading speed for this book
+- **Estimated finish** — projected time or date to finish, based on recent pace
+- **Today / averages** — time and pages read today and your daily average
+- **This / next chapter** — estimated reading time (or pages) left
+- **Chapter breakdown** — progress and time per chapter, when available
+
+Many rows toggle between time/pages or percent/page on tap. Tap the "Pace"
+title to open the **Book progress calendar** — a month grid coloured like a
+heatmap, showing your progress each day plus the start and estimated finish
+dates. Tap the "This book" title to open the **Book info** popup. Book view
+only.
+
+## 📕 Book info
+
+A small centered popup about the open book: its **cover** on the left (framed,
+with optional rounded corners and a drop shadow) and, beside it, level with the
+top of the cover, the **title**, the **author(s)** (several authors are
+joined with a language-appropriate "and") and the **series** with the book's
+number in it, when the book is part of one.
+
+Above the title sit the book's **star rating** (long-press the stars to set,
+change or clear it; it is written into the book's own sidecar, so a book that
+had no stars in the file manager gets them), and above the description the
+**pages read** (left) and the **reading time** (right). Without a cover (switched
+off, or the book has none) the popup is only as wide as its longest line needs.
+
+Open it from *Tools → Reading insights → Show Book info*, from a gesture
+("Reading insights: book info"), or by tapping the "This book" title in the
+Book progress popup (closing it then brings the Book progress popup back).
+Book view only. In the book lists (e.g. the books behind a month) a **tap** on a
+book opens its Book info popup, a **long press** opens its statistics.
+
+## 😴 Sleep screen
+
+Reading insights can replace KOReader's sleep/lock screen with itself, so the
+last thing you see before the device sleeps is your reading progress. Enable it
+from *Settings → Screen → Sleep screen → Wallpaper → Reading insights*.
+
+> **Modified copy (December 2026).** This version adds reading speed pages from
+> `wpmtracker.koplugin` and a reading group shortcut. Its built-in updater is
+> switched off, so the section below doesn't apply; updates come from
+> `pluginupdater.koplugin`. The original is at
+> https://github.com/peterboda236/readinginsights.koplugin (GPL-3.0).
+
+## 🔄 Updates
+
+*Tools → Reading insights → Updates* checks GitHub for new releases and installs
+them directly on the device — no computer or SSH needed. It can also notify you
+on wake when an update is available, and (for testers) track a specific
+development branch.
+
+## Install
+
+1. Unpack the latest zip and copy the `readinginsights.koplugin` folder into
+   your KOReader `plugins/` directory.
+2. Restart KOReader.
+3. If you still have `2-reading-insights-popup.lua` or
+   `2-reading-stats-popup.lua` in your `patches/` folder, **remove them** —
+   they double-register the same actions.
+
+Future updates can be installed in-app — see [Updates](#-updates) above.
+
+## Uninstalling
+
+Delete the plugin from KOReader's *Plugin management*. Ticking **"Also delete
+plugin settings"** makes the plugin clean up after itself (its cache/store
+files and every setting it wrote, including the sleep-screen choice). Leaving it
+unticked keeps everything, so a later reinstall picks up where you left off.
+
+## Settings
+
+*Tools → Reading insights → Settings* lets you customise:
+
+- **Colors** — a hex colour (or a touch colour wheel) for every bar, line and
+  label the popups draw.
+- **Fonts** — your own font and size for each text role.
+- **Reading insight popup / Book progress popup / Book progress calendar** —
+  one submenu per view: which sections each shows, the heatmap range,
+  achievement refresh frequency, the Book progress popup's position and
+  "This book" style (classic rows or a donut chart), and the calendar's
+  cell content.
+- **Book info** — show or hide the cover, its rounded corners, shadow and
+  border, and the author and series lines. The title / author / series fonts
+  are under *Fonts → Book info* (by default the same as the Book card plugin's).
+- **Advanced settings** — chart heights, long durations as days, and the
+  date/time and week-start formats.
+
+The popups are also registered with `Dispatcher`, so you can assign them to
+gestures under *Settings → Taps and gestures*.
+
+## For developers
+
+- **Tests:** `./tests/run.sh` (needs `lua5.1` and `luac5.1`). The `lib/`
+  modules are plain computation over the statistics DB, so they run outside
+  KOReader; drawing under `views/` needs a real device. See `tests/README.md`.
+- **Translations:** UI strings live in `locale/<lang>.po` (English, Hungarian,
+  German, Portuguese, Simplified Chinese). Add a language by dropping in a new
+  `locale/<lang>.po` — no code changes needed. Missing strings fall back to the
+  English original.
+
+## Acknowledgements
+- Statistics based on [quanganhdo/koreader-user-patches](https://github.com/quanganhdo/koreader-user-patches).
+- Colorwheel from [Euphoriyy/KOReader.patches](https://github.com/Euphoriyy/KOReader.patches#-colorwheelwidgetlua).
+- In-plugin updater and settings cleanup adapted from [AndyHazz/bookshelf.koplugin](https://github.com/AndyHazz/bookshelf.koplugin).
+- Last 30 days popup based on [github.com/gennaro-tedesco](https://github.com/gennaro-tedesco/KOReader.patches/#2-reading-stats)
+
+## License
+
+AGPL-3.0 — see [LICENSE](LICENSE)
+
+## Support
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/peterboda236)
