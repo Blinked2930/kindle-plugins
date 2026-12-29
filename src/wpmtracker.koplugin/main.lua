@@ -33,11 +33,17 @@ end
 
 local ok_sq3, SQ3 = pcall(require, "lua-ljsqlite3/init")
 
--- Default cutoffs to filter out accidental page flips, skimming, or idle pauses
+-- Default cutoffs. Pages outside them are kept and shown, marked as skimmed or
+-- distracted, but are left out of every average and total.
 local DEFAULT_MIN_PAGE_SECONDS = 3
 local DEFAULT_MAX_PAGE_SECONDS = 180
 local DEFAULT_MIN_WPM          = 50
 local DEFAULT_MAX_WPM          = 800
+
+-- Automatic cutoffs: 1.5 times the interquartile range beyond the quartiles of
+-- the latest pages in any book.
+local AUTO_LATEST_PAGES = 1000
+local AUTO_MIN_PAGES    = 30
 
 -- High-contrast E-Ink palette using KOReader's native grayscale constants
 local C_BLACK    = Blitbuffer.COLOR_BLACK
@@ -46,6 +52,7 @@ local C_CARD_BG  = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY
 local C_BAND_BG  = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY
 local C_BAR_FILL = Blitbuffer.COLOR_GRAY_D or Blitbuffer.COLOR_LIGHT_GRAY
 local C_BORDER   = Blitbuffer.COLOR_GRAY_9 or Blitbuffer.COLOR_GRAY
+local C_RING     = Blitbuffer.COLOR_GRAY_7 or Blitbuffer.COLOR_DARK_GRAY
 local C_GRID     = Blitbuffer.COLOR_LIGHT_GRAY or Blitbuffer.COLOR_GRAY
 
 local function round(x)
@@ -732,6 +739,39 @@ function WPMGraphWidget:renderSpeedChart(bb, cx, chart_card_y, cw, chart_card_h,
     local title_row_y = chart_card_y + chart_pad
     drawTextTop(bb, cx + chart_pad, title_row_y, label_face, T("SPEED OVER PAGES"), C_BLACK)
 
+    -- Pages that don't count: a ring each, between the counted pages they were read between.
+    local rings, skimmed, distracted, counted = {}, 0, 0, 0
+    for _i, entry in ipairs(self.all_pages or {}) do
+        if entry.excluded then
+            rings[#rings + 1] = { after = counted, wpm = entry.wpm }
+            if entry.excluded == "skimmed" then skimmed = skimmed + 1 else distracted = distracted + 1 end
+        else
+            counted = counted + 1
+        end
+    end
+    local ring_r = math.max(4, math.floor(4 * scale))
+    local function drawRing(x, y)
+        drawCircle(bb, x, y, ring_r, C_RING)
+        drawCircle(bb, x, y, ring_r - math.max(1, math.floor(1.5 * scale)), C_WHITE)
+    end
+    if #rings > 0 then
+        local title_w = measureText(label_face, T("SPEED OVER PAGES"))
+        local room = cw - chart_pad * 2 - title_w - math.floor(24 * scale) - ring_r * 2
+        local texts = {
+            string.format(T("%d skimmed · %d distracted, not in averages"), skimmed, distracted),
+            string.format(T("%d skimmed · %d distracted"), skimmed, distracted),
+            string.format(T("%d not counted"), #rings),
+        }
+        local text = texts[#texts]
+        for _i, option in ipairs(texts) do
+            if measureText(micro_face, option) <= room then text = option; break end
+        end
+        local text_x = cx + cw - chart_pad - measureText(micro_face, text)
+        local text_y = title_row_y + math.floor((label_h - micro_h) / 2)
+        drawTextTop(bb, text_x, text_y, micro_face, text, C_BLACK)
+        drawRing(text_x - ring_r - math.floor(6 * scale), text_y + math.floor(micro_ascent * 0.56))
+    end
+
     local legend_row_y = title_row_y + label_h + math.floor(8 * scale)
     local leg_items = {
         { kind = "trend", text = { T("Smoothed trend"), T("Trend") } },
@@ -911,6 +951,14 @@ function WPMGraphWidget:renderSpeedChart(bb, cx, chart_card_y, cw, chart_card_h,
         end
     end
 
+    local per_point = #history > max_points and math.ceil(#history / max_points) or 1
+    for _i, ring in ipairs(rings) do
+        local at = math.max(1, math.min(n, (ring.after + 0.5) / per_point + 0.5))
+        local left = coords[math.floor(at)]
+        local right = coords[math.ceil(at)]
+        drawRing(round(left.x + (right.x - left.x) * (at - math.floor(at))), wpmToY(ring.wpm))
+    end
+
     fillRoundedRect(bb, badge_x, badge_y, badge_w, badge_h, C_WHITE, 4)
     strokeRoundedRect(bb, badge_x, badge_y, badge_w, badge_h, 1, C_BLACK, 4)
     drawTextTop(bb, badge_x + badge_pad_x, badge_y + badge_pad_y, micro_face, avg_lbl, C_BLACK)
@@ -1048,8 +1096,8 @@ function WPMGraphWidget:renderSpeedFooter(bb, cx, est_card_y, cw, bottom_limit, 
     end
 
     local shown = bin_size > 1
-        and string.format(T("Grouped in %d-page intervals (%d valid pages)"), bin_size, history_count)
-        or string.format(T("Showing all %d valid pages"), history_count)
+        and string.format(T("Grouped in %d-page intervals (%d counted pages)"), bin_size, history_count)
+        or string.format(T("Showing all %d counted pages"), history_count)
     local note = {
         shown .. "  ·  " .. T("Tap screen for Circadian & Chapters") .. "  ·  " .. T("Tap ✕ to close"),
         shown .. "  ·  " .. T("Tap for Details") .. "  ·  " .. T("✕ to close"),
@@ -1445,7 +1493,7 @@ function WPMGraphWidget:renderDetailsFooter(bb, cx, est_card_y, cw, bottom_limit
           value = string.format("Pg %d · %dw", self.current_page or 0, self.current_words or 0) },
         { label = T("RE-READ TIME (EXCLUDED)"),
           value = string.format("%d pgs · %s", rr.pages or 0, formatDurationShort((rr.seconds or 0) / 60)) },
-        { label = T("ACTIVE CUTOFFS"),
+        { label = cut.auto and { T("AUTOMATIC CUTOFFS"), T("AUTO CUTOFFS") } or T("ACTIVE CUTOFFS"),
           value = {
               string.format("%ds–%ds · %d–%d WPM", cut.min_s, cut.max_s, cut.min_wpm, cut.max_wpm),
               string.format("%d–%ds · %d–%d WPM", cut.min_s, cut.max_s, cut.min_wpm, cut.max_wpm),
@@ -2910,6 +2958,7 @@ function WPMTracker:init()
         self.style = "minimal"
     end
     self.pending = {}
+    self.flips = {}
     self.pending_count = 0
     self.session = { words = 0, seconds = 0, pages = 0 }
     self.landing_skip = true
@@ -3000,6 +3049,7 @@ function WPMTracker:syncLifetimeLedger()
     if not conn then return end
 
     local s = self:getFilteredStats()
+    local all_pages = self:getAllPages()
     local m = self:getMetrics()
     local bk = m.book or {}
     local rr = self.stats.reread or { pages = 0, seconds = 0 }
@@ -3057,7 +3107,7 @@ function WPMTracker:syncLifetimeLedger()
             INSERT INTO page_logs (book_key, seq, page, chapter, words, seconds, wpm, day, slot, timestamp)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ]])
-        for idx, entry in ipairs(s.page_history or {}) do
+        for idx, entry in ipairs(all_pages) do
             local ts = entry.timestamp or now_str
             local day = parseDayFromTimestamp(ts) or fallback_day
             local slot_id = getCircadianSlotForHour(parseHourFromTimestamp(ts)) or "afternoon"
@@ -3085,16 +3135,19 @@ function WPMTracker:syncLifetimeLedger()
 
     pcall(function() conn:close() end)
     self._lifetime_cache = nil
+    self:updateAutoCutoffs()
 end
 
--- One-time backfill for older books already in the books table that lack page_logs rows
+-- One-time backfill for older books already in the books table that lack page_logs rows,
+-- and for the pages outside the cutoffs, which were once left out of page_logs.
 function WPMTracker:backfillLifetimeFromSidecars()
     local conn = self:openLifetimeDB()
     if not conn then return end
 
     local missing_keys = {}
+    local every_book = not G_reader_settings:isTrue("wpmtracker_ledger_has_all_pages")
     pcall(function()
-        local stmt = conn:prepare([[
+        local stmt = conn:prepare(every_book and "SELECT book_key FROM books" or [[
             SELECT b.book_key
             FROM books b
             LEFT JOIN (SELECT DISTINCT book_key FROM page_logs) p ON b.book_key = p.book_key
@@ -3109,6 +3162,7 @@ function WPMTracker:backfillLifetimeFromSidecars()
     end)
 
     if #missing_keys == 0 then
+        G_reader_settings:makeTrue("wpmtracker_ledger_has_all_pages")
         pcall(function() conn:close() end)
         return
     end
@@ -3135,7 +3189,7 @@ function WPMTracker:backfillLifetimeFromSidecars()
                         if (not wpm or wpm <= 0) and entry.seconds and entry.seconds > 0 then
                             wpm = round((entry.words / entry.seconds) * 60)
                         end
-                        if self:isEntryValid(entry.words, entry.seconds, wpm) then
+                        if entry.words and entry.words > 0 and entry.seconds and entry.seconds > 0 then
                             seq = seq + 1
                             local ts = entry.timestamp or (fallback_day .. " 12:00")
                             local day = parseDayFromTimestamp(ts) or fallback_day
@@ -3163,6 +3217,8 @@ function WPMTracker:backfillLifetimeFromSidecars()
 
     if not tx_ok then
         pcall(function() conn:exec("ROLLBACK;") end)
+    else
+        G_reader_settings:makeTrue("wpmtracker_ledger_has_all_pages")
     end
     pcall(function() conn:close() end)
 end
@@ -3227,7 +3283,7 @@ function WPMTracker:queryLifetimeWindow(days)
             local slot = tostring(row[6] or "afternoon")
             local ts = tostring(row[7] or day)
 
-            if w > 0 and sec > 0 then
+            if self:isEntryValid(w, sec, wpm) then
                 total_words = total_words + w
                 total_seconds = total_seconds + sec
                 total_pages = total_pages + 1
@@ -3421,15 +3477,16 @@ function WPMTracker:getLifetimeStats(force_refresh)
     }
 
     pcall(function()
+        local counted = string.format("words > 0 AND seconds BETWEEN %d AND %d AND wpm BETWEEN %d AND %d",
+            math.max(1, self.min_page_seconds), self.max_page_seconds, self.min_wpm, self.max_wpm)
         local b_cnt, t_words, t_secs, t_pages = conn:rowexec([[
             SELECT
-                COUNT(*),
+                COUNT(DISTINCT book_key),
                 COALESCE(SUM(words), 0),
                 COALESCE(SUM(seconds), 0),
-                COALESCE(SUM(pages), 0)
-            FROM books
-            WHERE pages > 0
-        ]])
+                COUNT(*)
+            FROM page_logs
+            WHERE ]] .. counted)
         result.books_count = tonumber(b_cnt) or 0
         result.total_words = tonumber(t_words) or 0
         result.total_seconds = tonumber(t_secs) or 0
@@ -3439,10 +3496,9 @@ function WPMTracker:getLifetimeStats(force_refresh)
         end
 
         local c_stmt = conn:prepare([[
-            SELECT slot, COALESCE(SUM(words), 0), COALESCE(SUM(seconds), 0), COALESCE(SUM(pages), 0)
-            FROM book_circadian
-            GROUP BY slot
-        ]])
+            SELECT slot, COALESCE(SUM(words), 0), COALESCE(SUM(seconds), 0), COUNT(*)
+            FROM page_logs
+            WHERE ]] .. counted .. " GROUP BY slot")
         while true do
             local row = c_stmt:step()
             if not row then break end
@@ -3465,11 +3521,16 @@ function WPMTracker:getLifetimeStats(force_refresh)
     return result
 end
 
-function WPMTracker:setCutoffs(min_sec, max_sec, min_wpm, max_wpm)
+-- Shelfmark reads these settings too, so automatic cutoffs are saved in them as well.
+function WPMTracker:applyCutoffs(min_sec, max_sec, min_wpm, max_wpm)
     min_sec = math.max(0, math.floor(min_sec))
     max_sec = math.max(min_sec + 1, math.floor(max_sec))
     min_wpm = math.max(0, math.floor(min_wpm))
     max_wpm = math.max(min_wpm + 10, math.floor(max_wpm))
+    if min_sec == self.min_page_seconds and max_sec == self.max_page_seconds
+            and min_wpm == self.min_wpm and max_wpm == self.max_wpm then
+        return false
+    end
 
     self.min_page_seconds = min_sec
     self.max_page_seconds = max_sec
@@ -3481,21 +3542,112 @@ function WPMTracker:setCutoffs(min_sec, max_sec, min_wpm, max_wpm)
     G_reader_settings:saveSetting("wpmtracker_min_wpm", min_wpm)
     G_reader_settings:saveSetting("wpmtracker_max_wpm", max_wpm)
     self:invalidateStatsCache()
-    self:syncLifetimeLedger()
+    self._lifetime_cache = nil
+    return true
+end
+
+function WPMTracker:setCutoffs(min_sec, max_sec, min_wpm, max_wpm)
+    self:applyCutoffs(min_sec, max_sec, min_wpm, max_wpm)
+    if self.stats then
+        self:syncLifetimeLedger()
+    else
+        self:updateAutoCutoffs()
+    end
     self:updateFooter()
 end
 
+function WPMTracker:hasAutoCutoffs()
+    return G_reader_settings:isTrue("wpmtracker_auto_cutoffs")
+end
+
+-- Turning it off brings back the cutoffs chosen by hand.
+function WPMTracker:setAutoCutoffs(on)
+    if on then
+        G_reader_settings:saveSetting("wpmtracker_manual_cutoffs", {
+            max_s = self.max_page_seconds, min_wpm = self.min_wpm, max_wpm = self.max_wpm,
+        })
+    end
+    G_reader_settings:saveSetting("wpmtracker_auto_cutoffs", on)
+    local manual = not on and G_reader_settings:readSetting("wpmtracker_manual_cutoffs") or {}
+    self:setCutoffs(self.min_page_seconds, manual.max_s or self.max_page_seconds,
+        manual.min_wpm or self.min_wpm, manual.max_wpm or self.max_wpm)
+end
+
+-- Works from every page, also those outside the current cutoffs, or each update
+-- would cut a little more. Accidental flips are the exception: they aren't reading.
+function WPMTracker:updateAutoCutoffs()
+    if not self:hasAutoCutoffs() then return end
+    local conn = self:openLifetimeDB()
+    if not conn then return end
+    local speeds, times = {}, {}
+    pcall(function()
+        local stmt = conn:prepare(string.format([[
+            SELECT wpm, seconds FROM page_logs WHERE words > 0 AND seconds >= %d
+            ORDER BY timestamp DESC, seq DESC LIMIT %d]],
+            math.max(1, self.min_page_seconds), AUTO_LATEST_PAGES))
+        while true do
+            local row = stmt:step()
+            if not row then break end
+            speeds[#speeds + 1] = tonumber(row[1])
+            times[#times + 1] = tonumber(row[2])
+        end
+        stmt:close()
+    end)
+    pcall(function() conn:close() end)
+    self.auto_pages = #speeds
+    if #speeds < AUTO_MIN_PAGES then return end
+
+    local s25, _smed, s75 = quartilesOf(speeds)
+    local t25, _tmed, t75 = quartilesOf(times)
+    local reach_s, reach_t = 1.5 * (s75 - s25), 1.5 * (t75 - t25)
+    -- To the next 5, so they don't shift a little with every page.
+    self:applyCutoffs(self.min_page_seconds,
+        math.ceil((t75 + reach_t) / 5) * 5,
+        math.floor((s25 - reach_s) / 5) * 5,
+        math.ceil((s75 + reach_s) / 5) * 5)
+end
+
+-- Why a page doesn't count: "skimmed" or "distracted". nil when it does.
+function WPMTracker:whyExcluded(words, seconds, wpm)
+    if not words or words <= 0 or not seconds or not wpm
+            or seconds < self.min_page_seconds or wpm > self.max_wpm then
+        return "skimmed"
+    end
+    if seconds > self.max_page_seconds or wpm < self.min_wpm then
+        return "distracted"
+    end
+end
+
 function WPMTracker:isEntryValid(words, seconds, wpm)
-    if not words or words <= 0 then
-        return false
+    return self:whyExcluded(words, seconds, wpm) == nil
+end
+
+-- Every page of this book as it was read, with why it doesn't count, if it doesn't.
+function WPMTracker:getAllPages()
+    local pages, skimmed, distracted = {}, 0, 0
+    for _i, entry in ipairs(self.stats and self.stats.page_history or {}) do
+        if entry.words and entry.words > 0 and entry.seconds and entry.seconds > 0 then
+            local wpm = entry.wpm
+            if not wpm or wpm <= 0 then
+                wpm = round((entry.words / entry.seconds) * 60)
+            end
+            local why = self:whyExcluded(entry.words, entry.seconds, wpm)
+            if why == "skimmed" then skimmed = skimmed + 1 end
+            if why == "distracted" then distracted = distracted + 1 end
+            pages[#pages + 1] = {
+                page = entry.page,
+                chapter = entry.chapter or T("Main Text"),
+                words = entry.words,
+                seconds = entry.seconds,
+                wpm = wpm,
+                timestamp = entry.timestamp,
+                a = entry.a,
+                b = entry.b,
+                excluded = why,
+            }
+        end
     end
-    if not seconds or seconds < self.min_page_seconds or seconds > self.max_page_seconds then
-        return false
-    end
-    if not wpm or wpm < self.min_wpm or wpm > self.max_wpm then
-        return false
-    end
-    return true
+    return pages, skimmed, distracted
 end
 
 function WPMTracker:getFilteredStats()
@@ -3617,7 +3769,7 @@ function WPMTracker:loadReadMap()
                 a, b = (e.page - 1) / total, e.page / total
             end
             local first, last = binRange(a, b)
-            if first then
+            if first and self:isEntryValid(e.words, e.seconds, e.wpm) then
                 for i = first, last do
                     self.bins[i] = true
                 end
@@ -3640,6 +3792,7 @@ function WPMTracker:rememberPending(page, seconds)
         self.pending_count = (self.pending_count or 0) + 1
         if self.pending_count > MAX_PENDING then
             self.pending = {}
+            self.flips = {}
             self.pending_count = 1
         end
     end
@@ -4088,6 +4241,9 @@ function WPMTracker:getStatRows()
     if rr and rr.pages > 0 then
         add(T("Re-read pages (not counted)"), string.format("%d, %s", rr.pages, fmtDuration(rr.seconds)))
     end
+    local _pages, skimmed, distracted = self:getAllPages()
+    if skimmed > 0 then add(T("Skimmed pages (not counted)"), formatCommaInt(skimmed)) end
+    if distracted > 0 then add(T("Distracted pages (not counted)"), formatCommaInt(distracted)) end
     return rows
 end
 
@@ -4175,13 +4331,31 @@ function WPMTracker:buildSettingsMenu()
                 sub_item_table = {
                     {
                         text_func = function()
+                            if self:hasAutoCutoffs() and (self.auto_pages or AUTO_MIN_PAGES) < AUTO_MIN_PAGES then
+                                return string.format(T("Set automatically (after %d more pages)"), AUTO_MIN_PAGES - self.auto_pages)
+                            end
+                            return T("Set automatically")
+                        end,
+                        help_text = T("Leaves out statistical outliers: pages more than 1.5 times the interquartile range beyond the usual speeds and times of your latest 1000 pages, in any book. Updates as you read. The minimum page time stays as you set it."),
+                        checked_func = function() return self:hasAutoCutoffs() end,
+                        keep_menu_open = true,
+                        separator = true,
+                        callback = function(touchmenu_instance)
+                            self:setAutoCutoffs(not self:hasAutoCutoffs())
+                            if touchmenu_instance then
+                                touchmenu_instance:updateItems()
+                            end
+                        end,
+                    },
+                    {
+                        text_func = function()
                             return string.format(T("Min page time: %ds"), self.min_page_seconds)
                         end,
                         keep_menu_open = true,
                         callback = function(touchmenu_instance)
                             UIManager:show(SpinWidget:new{
                                 title_text = T("Minimum page time"),
-                                info_text = T("Pages turned faster than this are ignored as accidental flips."),
+                                info_text = T("Pages turned faster than this are marked as skimmed and left out of averages."),
                                 value = self.min_page_seconds,
                                 value_min = 0,
                                 value_max = 60,
@@ -4201,11 +4375,12 @@ function WPMTracker:buildSettingsMenu()
                         text_func = function()
                             return string.format(T("Max page time: %ds"), self.max_page_seconds)
                         end,
+                        enabled_func = function() return not self:hasAutoCutoffs() end,
                         keep_menu_open = true,
                         callback = function(touchmenu_instance)
                             UIManager:show(SpinWidget:new{
                                 title_text = T("Maximum page time"),
-                                info_text = T("Pages left open longer than this are ignored as idle pauses."),
+                                info_text = T("Pages left open longer than this are marked as distracted and left out of averages."),
                                 value = self.max_page_seconds,
                                 value_min = 30,
                                 value_max = 900,
@@ -4225,11 +4400,12 @@ function WPMTracker:buildSettingsMenu()
                         text_func = function()
                             return string.format(T("Min speed cutoff: %d WPM"), self.min_wpm)
                         end,
+                        enabled_func = function() return not self:hasAutoCutoffs() end,
                         keep_menu_open = true,
                         callback = function(touchmenu_instance)
                             UIManager:show(SpinWidget:new{
                                 title_text = T("Minimum speed cutoff"),
-                                info_text = T("Pages slower than this are excluded as distracted reading."),
+                                info_text = T("Pages slower than this are marked as distracted and left out of averages."),
                                 value = self.min_wpm,
                                 value_min = 0,
                                 value_max = 300,
@@ -4249,12 +4425,13 @@ function WPMTracker:buildSettingsMenu()
                         text_func = function()
                             return string.format(T("Max speed cutoff: %d WPM"), self.max_wpm)
                         end,
+                        enabled_func = function() return not self:hasAutoCutoffs() end,
                         keep_menu_open = true,
                         separator = true,
                         callback = function(touchmenu_instance)
                             UIManager:show(SpinWidget:new{
                                 title_text = T("Maximum speed cutoff"),
-                                info_text = T("Pages faster than this are excluded as skimming or skipping."),
+                                info_text = T("Pages faster than this are marked as skimmed and left out of averages."),
                                 value = self.max_wpm,
                                 value_min = 200,
                                 value_max = 2000,
@@ -4274,6 +4451,7 @@ function WPMTracker:buildSettingsMenu()
                         text = T("Reset cutoffs to defaults"),
                         keep_menu_open = true,
                         callback = function(touchmenu_instance)
+                            G_reader_settings:saveSetting("wpmtracker_auto_cutoffs", false)
                             self:setCutoffs(
                                 DEFAULT_MIN_PAGE_SECONDS,
                                 DEFAULT_MAX_PAGE_SECONDS,
@@ -4374,6 +4552,7 @@ function WPMTracker:loadStats()
     }
     self.stats.reread = self.stats.reread or { pages = 0, seconds = 0 }
     self.pending = {}
+    self.flips = {}
     self.pending_count = 0
     self.session = { words = 0, seconds = 0, pages = 0 }
     self:loadReadMap()
@@ -4463,6 +4642,35 @@ function WPMTracker:getChapterTitle(pageno)
     return T("Main Text")
 end
 
+function WPMTracker:logPage(words, seconds, wpm, a, b)
+    local entry = {
+        page = self.current_page,
+        chapter = self.current_chapter,
+        words = words,
+        seconds = seconds,
+        wpm = wpm,
+        timestamp = os.date("%Y-%m-%d %H:%M"),
+        a = a and tonumber(string.format("%.5f", a)) or nil,
+        b = b and tonumber(string.format("%.5f", b)) or nil,
+    }
+    table.insert(self.stats.page_history, entry)
+    return entry
+end
+
+-- A page flipped past and then returned to becomes one page, with both times added up.
+function WPMTracker:dropFlip(page)
+    local flip = self.flips[page]
+    self.flips[page] = nil
+    if not flip then return end
+    local history = self.stats.page_history
+    for i = #history, 1, -1 do
+        if history[i] == flip then
+            table.remove(history, i)
+            return
+        end
+    end
+end
+
 -- The page read just before this one. Slow and re-read pages are left out of
 -- the averages, but they still count here; otherwise an older, faster page
 -- would go on being shown as the last one.
@@ -4514,13 +4722,19 @@ function WPMTracker:finalizePreviousPage()
     local total = elapsed + (self.pending[page] or 0)
     if total < self.min_page_seconds then
         self:rememberPending(page, total)
+        self:dropFlip(page)
+        self.flips[page] = self:logPage(words, total, round((words / total) * 60), a, b)
+        -- Saved with the rest, not right away: leafing through a book should stay quick.
+        self.unsaved_pages = math.max(1, self.unsaved_pages or 0)
         return
     end
     self.pending[page] = nil
+    self:dropFlip(page)
     self:noteLastPage(words, total)
 
     local wpm = round((words / total) * 60)
     if not self:isEntryValid(words, total, wpm) then
+        self:logPage(words, total, wpm, a, b)
         self:saveStats()
         return
     end
@@ -4538,16 +4752,7 @@ function WPMTracker:finalizePreviousPage()
     c_stat.seconds = c_stat.seconds + total
     c_stat.pages = c_stat.pages + 1
 
-    table.insert(self.stats.page_history, {
-        page = page,
-        chapter = chap,
-        words = words,
-        seconds = total,
-        wpm = wpm,
-        timestamp = os.date("%Y-%m-%d %H:%M"),
-        a = a and tonumber(string.format("%.5f", a)) or nil,
-        b = b and tonumber(string.format("%.5f", b)) or nil,
-    })
+    self:logPage(words, total, wpm, a, b)
     if first then
         self:markBins(first, last)
     end
@@ -4645,18 +4850,18 @@ function WPMTracker:getNav()
 end
 
 function WPMTracker:showDashboard(initial_tab)
+    self:syncLifetimeLedger()
     local s = self:getFilteredStats()
     if not s or #s.page_history == 0 then
         UIManager:show(InfoMessage:new{
             text = string.format(
-                T("No logged pages match your active cutoffs (%ds–%ds, %d–%d WPM). Turn a few pages while reading or adjust your cutoffs in WPM Tracker settings."),
+                T("No logged pages match your active cutoffs (%ds–%ds, %d–%d WPM). Turn a few pages while reading or adjust your cutoffs in WPM Tracker settings. The page-by-page log shows every page."),
                 self.min_page_seconds, self.max_page_seconds, self.min_wpm, self.max_wpm
             ),
         })
         return
     end
 
-    self:syncLifetimeLedger()
     local m = self:getMetrics()
     local lt = self:getLifetimeStats(true)
     local total_pages = self:getPageCountSafe()
@@ -4666,6 +4871,7 @@ function WPMTracker:showDashboard(initial_tab)
         title = self:getBookTitle(),
         author = self:getBookAuthor(),
         stats = s,
+        all_pages = self:getAllPages(),
         metrics = m,
         lifetime = lt,
         session = self.session,
@@ -4676,6 +4882,7 @@ function WPMTracker:showDashboard(initial_tab)
             max_s = self.max_page_seconds,
             min_wpm = self.min_wpm,
             max_wpm = self.max_wpm,
+            auto = self:hasAutoCutoffs(),
         },
         current_chapter = self.current_chapter or "",
         current_page = self.current_page,
@@ -4721,8 +4928,8 @@ function WPMTracker:showLifetimeLedger(initial_tf)
 end
 
 function WPMTracker:exportCSV()
-    local s = self:getFilteredStats()
-    if not s or #s.page_history == 0 then
+    local pages = self:getAllPages()
+    if #pages == 0 then
         UIManager:show(InfoMessage:new{
             text = T("No pages logged yet to export."),
         })
@@ -4749,16 +4956,19 @@ function WPMTracker:exportCSV()
         return
     end
 
-    file:write("page,chapter,words,seconds,page_wpm,cumulative_words,cumulative_seconds,cumulative_book_wpm,timestamp,circadian_window,book_progress_pct,rolling_10p_wpm\n")
+    file:write("page,chapter,words,seconds,page_wpm,cumulative_words,cumulative_seconds,cumulative_book_wpm,timestamp,circadian_window,book_progress_pct,rolling_10p_wpm,status\n")
 
     local total_pages = self:getPageCountSafe()
     local cum_words = 0
     local cum_seconds = 0
-    local hist = s.page_history
+    local hist = {} -- the counted pages so far, for the running figures
 
-    for idx, entry in ipairs(hist) do
-        cum_words = cum_words + entry.words
-        cum_seconds = cum_seconds + entry.seconds
+    for _i, entry in ipairs(pages) do
+        if not entry.excluded then
+            hist[#hist + 1] = entry
+            cum_words = cum_words + entry.words
+            cum_seconds = cum_seconds + entry.seconds
+        end
         local cum_wpm = cum_seconds > 0 and round((cum_words / cum_seconds) * 60) or 0
         local escaped_chap = '"' .. tostring(entry.chapter):gsub('"', '""') .. '"'
         local slot_id = getCircadianSlotForHour(parseHourFromTimestamp(entry.timestamp)) or ""
@@ -4771,14 +4981,14 @@ function WPMTracker:exportCSV()
         end
 
         local win_w, win_s = 0, 0
-        for w_i = math.max(1, idx - 9), idx do
+        for w_i = math.max(1, #hist - 9), #hist do
             win_w = win_w + hist[w_i].words
             win_s = win_s + hist[w_i].seconds
         end
-        local rolling_wpm = win_s > 0 and round((win_w / win_s) * 60) or entry.wpm
+        local rolling_wpm = win_s > 0 and round((win_w / win_s) * 60) or 0
 
         file:write(string.format(
-            "%d,%s,%d,%d,%d,%d,%d,%d,%s,%s,%.2f,%d\n",
+            "%d,%s,%d,%d,%d,%d,%d,%d,%s,%s,%.2f,%d,%s\n",
             entry.page,
             escaped_chap,
             entry.words,
@@ -4790,7 +5000,8 @@ function WPMTracker:exportCSV()
             entry.timestamp or "",
             slot_id,
             pct,
-            rolling_wpm
+            rolling_wpm,
+            entry.excluded or "counted"
         ))
     end
     file:close()
@@ -4801,20 +5012,27 @@ function WPMTracker:exportCSV()
 end
 
 function WPMTracker:showPageLog()
-    local s = self:getFilteredStats()
-    if not s or #s.page_history == 0 then
+    local pages, skimmed, distracted = self:getAllPages()
+    if #pages == 0 then
         UIManager:show(InfoMessage:new{
             text = T("No individual page records logged yet."),
         })
         return
     end
 
+    local names = { skimmed = T("skimmed"), distracted = T("distracted") }
     local lines = {}
-    for i = #s.page_history, 1, -1 do
-        local entry = s.page_history[i]
+    if skimmed + distracted > 0 then
+        lines[1] = string.format(T("%d pages count. %d skimmed and %d distracted pages are shown, but left out of averages."),
+            #pages - skimmed - distracted, skimmed, distracted)
+        lines[2] = ""
+    end
+    for i = #pages, 1, -1 do
+        local entry = pages[i]
         table.insert(lines, string.format(
-            "Pg %-4d | %3d WPM | %3d words | %3ds | %s",
-            entry.page, entry.wpm, entry.words, entry.seconds, entry.chapter
+            "Pg %-4d | %s%3d WPM | %3d words | %3ds | %s",
+            entry.page, entry.excluded and names[entry.excluded] .. " | " or "",
+            entry.wpm, entry.words, entry.seconds, entry.chapter
         ))
     end
 
@@ -4836,6 +5054,7 @@ function WPMTracker:resetBookStats()
     self.bins = {}
     self.bins_dirty = true
     self.pending = {}
+    self.flips = {}
     self.pending_count = 0
     self.session = { words = 0, seconds = 0, pages = 0 }
     self:invalidateStatsCache()
