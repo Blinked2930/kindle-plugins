@@ -33,6 +33,7 @@ end
 function SleepClock:onSuspend() Engine:startKeepingTime() end
 function SleepClock:onOutOfScreenSaver() Engine.preview = nil; Engine:stop() end
 function SleepClock:onResume()
+    if Engine.waiting then return end -- it closes with a tap
     -- With a wake-up delay set, the sleep screen (and its clock) stays a little
     -- longer; the event above comes when it closes.
     local saver = require("ui/screensaver").screensaver_widget
@@ -195,6 +196,12 @@ At 15% battery the clock is taken off the screen and the Kindle sleeps normally.
             text_func = function() return _("Update while asleep: ") .. nameOf("interval", INTERVALS) end,
             enabled_func = function() return Engine:canWake() end,
             sub_item_table = intervals,
+        },
+        {
+            text = _("On waking, show the time until I tap"),
+            help_text = _("When you turn the Kindle on, the sleep screen stays with the time it is now. Tap the screen to go to your book. Turning it off again without a tap just puts it back to sleep.\n\nThis works well with \"Update while asleep: never\": the clock then uses no battery during sleep and is still right whenever you look."),
+            checked_func = function() return Engine:get("tap_to_open") end,
+            callback = function() Engine:set("tap_to_open", not Engine:get("tap_to_open")) end,
         },
     }
     if not Device:supportsScreensaver() then

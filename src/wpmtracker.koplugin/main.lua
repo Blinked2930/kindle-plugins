@@ -4615,7 +4615,16 @@ function WPMTracker:onResume()
     if self.is_suspended then
         self.page_start_time = os.time()
         self.is_suspended = false
+        self.behind_sleep_screen = Device.screen_saver_mode
     end
+end
+
+-- The sleep screen can stay up after waking: looking at that isn't reading.
+function WPMTracker:onOutOfScreenSaver()
+    if self.behind_sleep_screen and self.page_start_time and not self.is_suspended then
+        self.page_start_time = os.time()
+    end
+    self.behind_sleep_screen = false
 end
 
 function WPMTracker:onCloseDocument()

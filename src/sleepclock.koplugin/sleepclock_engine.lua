@@ -11,10 +11,12 @@ that has already passed by then. So the next alarm is worked out afresh at that
 moment, every time, and any wake-up at all brings the clock up to date.
 ]]
 local Device = require("device")
+local Event = require("ui/event")
 local Geom = require("ui/geometry")
+local GestureRange = require("ui/gesturerange")
+local InputContainer = require("ui/widget/container/inputcontainer")
 local OverlapGroup = require("ui/widget/overlapgroup")
 local UIManager = require("ui/uimanager")
-local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
 local ClockLayer = require("sleepclock_widget")
 local Composed = require("sleepclock_compose")
@@ -29,12 +31,13 @@ local Engine = {
     layer = nil,      -- the clock on screen now
     host = nil,       -- the window it is drawn in
     overlay = nil,    -- set when that window is our own
+    waiting = false,  -- awake, showing the time until the screen is tapped
     updates = 0,
 }
 
 local DEFAULTS = {
     enabled = false, face = "modern", layout = "framed", card = "none", position = "bottom", size = "medium",
-    date = true, interval = 5,
+    date = true, interval = 5, tap_to_open = false,
 }
 
 function Engine:get(key)
@@ -122,8 +125,28 @@ function Engine:attachTo(saver_widget, alone)
 end
 
 -- Everything else (the page left as it is, Reading Insights): a window on top.
-local Overlay = WidgetContainer:extend{ name = "sleepclock_overlay", modal = true }
+local Overlay = InputContainer:extend{ name = "sleepclock_overlay", modal = true }
 function Overlay:onCloseWidget() UIManager:setDirty(nil, "ui", self.region) end
+
+-- KOReader's own sleep screens close on a tap or a key. Ours does so only
+-- while it waits for one after waking up.
+function Overlay:catchTaps()
+    if Device:isTouchDevice() then
+        self.ges_events.Tap = { GestureRange:new{ ges = "tap", range = self.dimen } }
+    end
+    if Device:hasKeys() then self.key_events.AnyKey = { { Device.input.group.Any } } end
+end
+function Overlay:leave()
+    if not Engine.waiting then return end
+    Engine:stop()
+    require("ui/screensaver"):cleanup()
+    UIManager:setDirty("all", "full")
+    UIManager:broadcastEvent(Event:new("OutOfScreenSaver"))
+    return true
+end
+Overlay.onTap = Overlay.leave
+Overlay.onAnyKey = Overlay.leave
+Overlay.onExitScreensaver = Overlay.leave
 
 function Engine:showOverlay()
     local layer = self:newLayer(false)
@@ -137,6 +160,8 @@ end
 -- The sleep screen is gone, or about to be.
 function Engine:stop()
     self.asleep = false
+    self.waiting = false
+    if self.minute_task then UIManager:unschedule(self.minute_task) end
     if self.tick_task then UIManager:unschedule(self.tick_task) end
     self:cancelAlarm()
     local overlay, layer, composed = self.overlay, self.layer, self.composed
@@ -158,6 +183,56 @@ function Engine:freeze()
     self.asleep = false
     if self.tick_task then UIManager:unschedule(self.tick_task) end
     self:cancelAlarm()
+end
+
+-- Waking up: the time first, the book after a tap ------------------------------
+
+--- Called when the device wakes up, instead of closing the sleep screen.
+-- Returns false if the sleep screen should close as usual.
+function Engine:waitForTap()
+    if not self:get("tap_to_open") or not self.layer or not Device.screen_saver_mode then return false end
+    self:freeze()
+    self.waiting = true
+    if self.overlay then
+        self.overlay:catchTaps()
+        -- What is below may close now (Reading Insights): keep its picture.
+        if self.composed then self.composed.keep = true end
+    end
+    self:showNow(false)
+    self:everyMinute()
+    return true
+end
+
+-- Redraws the whole sleep screen with the time it is now.
+function Engine:showNow(asleep_since)
+    local layer = self.layer
+    layer.hidden = false
+    layer.config.asleep_since = asleep_since
+    layer:setTime(os.time())
+    -- With or without "Asleep since", the clock needs a different height.
+    if self.composed and not self.composed.keep then self.composed:forget() end
+    if self.overlay and not self.composed then self.overlay.region = layer.dimen end
+    UIManager:setDirty(self.overlay and "all" or self.host, function() return "full", layer.dimen end)
+    UIManager:forceRePaint()
+end
+
+-- While it waits, the device is awake and can keep the time itself.
+function Engine:everyMinute()
+    self.minute_task = self.minute_task or function()
+        if not self.waiting or not self.layer then return end
+        self:redraw(os.time())
+        self:everyMinute()
+    end
+    UIManager:unschedule(self.minute_task)
+    UIManager:scheduleIn(60 - os.time() % 60, self.minute_task)
+end
+
+-- Going back to sleep without a tap: an ordinary sleep screen again.
+function Engine:stopWaiting()
+    self.waiting = false
+    UIManager:unschedule(self.minute_task)
+    if self.composed then self.composed.keep = nil end
+    self:showNow(self:step() == 0 or not self:canWake())
 end
 
 function Engine:redraw(epoch)
@@ -201,6 +276,7 @@ end
 
 --- Called when the device starts to sleep.
 function Engine:startKeepingTime()
+    if self.waiting then self:stopWaiting() end
     if self.overlay then UIManager:nextTick(function() self:raise() end) end
     if not self.layer or self:step() == 0 or not self:canWake() then return end
     self:hookKindle()
@@ -295,6 +371,21 @@ function Engine:patchScreensaver()
                 this.image:invertRect(0, 0, 3, 4)
             end
         end
+    end
+
+    local close = Screensaver.close
+    Screensaver.close = function(this, ...)
+        -- With KOReader's own unlock gesture, that gesture opens the book, not a tap.
+        local lock = this.screensaver_lock_widget ~= nil
+        if not (lock and Engine.overlay) then
+            local ok, waits = pcall(Engine.waitForTap, Engine)
+            if ok and waits and not lock then return end
+            if not ok then
+                logger.warn("sleepclock: could not show the time:", waits)
+                pcall(Engine.stop, Engine)
+            end
+        end
+        return close(this, ...)
     end
 
     Screensaver.show = function(this, ...)

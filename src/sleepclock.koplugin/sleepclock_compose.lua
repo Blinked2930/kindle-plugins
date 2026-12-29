@@ -19,6 +19,7 @@ local floor = math.floor
 local Composed = Widget:extend{
     child = nil,    -- KOReader's sleep screen, or nil to use what is already painted
     layer = nil,    -- the clock
+    keep = nil,     -- set to hold on to the picture although what is below changes
 }
 
 function Composed:init()
@@ -104,7 +105,7 @@ function Composed:paintTo(bb, x, y)
     end
     -- Over a live screen (Reading Insights fills in its numbers late) the old
     -- picture may be out of date. We are only painted right after what is below.
-    if not self.child then self:forget() end
+    if not self.child and not self.keep then self:forget() end
     if not self.picture then self:compose(bb, x, y) end
     bb:blitFrom(self.picture, x, y, 0, 0, self.dimen.w, self.dimen.h)
     self.layer:paintTo(bb, x, y)
