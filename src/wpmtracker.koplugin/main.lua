@@ -3600,10 +3600,11 @@ function WPMTracker:updateAutoCutoffs()
     local s25, _smed, s75 = quartilesOf(speeds)
     local t25, _tmed, t75 = quartilesOf(times)
     local reach_s, reach_t = 1.5 * (s75 - s25), 1.5 * (t75 - t25)
-    -- To the next 5, so they don't shift a little with every page.
+    -- To the next 5, so they don't shift a little with every page. When speeds vary a
+    -- lot the low one can reach zero, and then nothing would be too slow.
     self:applyCutoffs(self.min_page_seconds,
         math.ceil((t75 + reach_t) / 5) * 5,
-        math.floor((s25 - reach_s) / 5) * 5,
+        math.max(DEFAULT_MIN_WPM, math.floor((s25 - reach_s) / 5) * 5),
         math.ceil((s75 + reach_s) / 5) * 5)
 end
 
@@ -4336,7 +4337,7 @@ function WPMTracker:buildSettingsMenu()
                             end
                             return T("Set automatically")
                         end,
-                        help_text = T("Leaves out statistical outliers: pages more than 1.5 times the interquartile range beyond the usual speeds and times of your latest 1000 pages, in any book. Updates as you read. The minimum page time stays as you set it."),
+                        help_text = T("Leaves out statistical outliers: pages more than 1.5 times the interquartile range beyond the usual speeds and times of your latest 1000 pages, in any book. Pages under 50 WPM never count. Updates as you read. The minimum page time stays as you set it."),
                         checked_func = function() return self:hasAutoCutoffs() end,
                         keep_menu_open = true,
                         separator = true,
