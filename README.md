@@ -16,3 +16,10 @@ Each update is signed, and the updater refuses anything that isn't.
 The zips include a modified copy of
 [Reading Insights](https://github.com/peterboda236/readinginsights.koplugin)
 (GPL-3.0; its license is inside).
+
+## Tests
+
+`luajit tests/run.lua` checks the updater, the published update files, WPM Tracker,
+Reading insights and the sleep screen clock on a computer, without KOReader. It
+needs LuaJIT (`brew install luajit` or `apt install luajit`) and `unzip`.
+Run it before publishing an update.
