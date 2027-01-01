@@ -2277,16 +2277,52 @@ function WPMLifetimeWidget:renderBooksTable(bb, cx, tbl_y, cw, tbl_h, scale, fac
     end
 end
 
-function WPMLifetimeWidget:renderFooterStrip(bb, cx, est_card_y, cw, bottom_limit, scale, faces, heights, est_card_h, d)
-    local micro_face   = faces.micro
-    local est_val_face = faces.est_val
-    local micro_h      = heights.micro
+-- The height of a row of small cards, and the row itself: each a label above a value.
+local function cardRowHeight(scale, heights)
+    return math.floor(8 * scale) * 2 + heights.micro + math.floor(4 * scale) + heights.est_val
+end
+local function drawCardRow(bb, cx, top_y, cw, scale, faces, heights, cards)
+    local pad_v, pad_h = math.floor(8 * scale), math.floor(10 * scale)
+    local gap = math.floor(8 * scale)
+    local card_w = math.floor((cw - (#cards - 1) * gap) / #cards)
+    local card_h = cardRowHeight(scale, heights)
+    for idx, card in ipairs(cards) do
+        local x = cx + (idx - 1) * (card_w + gap)
+        fillRoundedRect(bb, x, top_y, card_w, card_h, C_CARD_BG, math.floor(8 * scale))
+        strokeRoundedRect(bb, x, top_y, card_w, card_h, 1, C_BORDER, math.floor(8 * scale))
+        local max_w = card_w - pad_h * 2
+        drawTextFit(bb, x + pad_h, top_y + pad_v, faces.micro, card.label, max_w, C_BLACK)
+        drawTextFit(bb, x + pad_h, top_y + pad_v + heights.micro + math.floor(4 * scale), faces.est_val, card.value, max_w, C_BLACK)
+    end
+end
 
-    local est_pad_v = math.floor(8 * scale)
-    local est_pad_h = math.floor(10 * scale)
-    local est_line_gap = math.floor(4 * scale)
-    local est_gap = math.floor(8 * scale)
-    local est_col_w = math.floor((cw - 2 * est_gap) / 3)
+-- Speed for fiction and non-fiction, and how many books are neither yet.
+local function kindCards(kinds)
+    local function booksText(n) return string.format("%d %s", n, n == 1 and T("book") or T("books")) end
+    local function card(label, g)
+        if g.books == 0 then return { label = label, value = "--" } end
+        return {
+            label = {
+                string.format("%s · %s · %s", label, booksText(g.books), formatDurationShort(g.seconds / 60)),
+                string.format("%s · %s", label, booksText(g.books)),
+                label,
+            },
+            value = g.wpm_agg and string.format("%d WPM", g.wpm_agg) or { T("Under 10 minutes read"), T("Under 10 min") },
+        }
+    end
+    local cards = { card(T("FICTION"), kinds.fiction), card(T("NON-FICTION"), kinds.nonfiction) }
+    if kinds.unsorted > 0 then
+        cards[3] = {
+            label = { T("NOT SORTED IN SHELFMARK"), T("NOT SORTED") },
+            value = booksText(kinds.unsorted),
+        }
+    end
+    return cards
+end
+
+function WPMLifetimeWidget:renderFooterStrip(bb, cx, est_card_y, cw, bottom_limit, scale, faces, heights, d)
+    local micro_face   = faces.micro
+    local micro_h      = heights.micro
 
     local streak_val = string.format("%d %s", d.current_streak or 0,
         (d.current_streak == 1) and T("day streak") or T("days streak"))
@@ -2319,16 +2355,7 @@ function WPMLifetimeWidget:renderFooterStrip(bb, cx, est_card_y, cw, bottom_limi
         third_col,
     }
 
-    for idx, col in ipairs(est_card_y and est_cols or {}) do
-        local ex = cx + (idx - 1) * (est_col_w + est_gap)
-        fillRoundedRect(bb, ex, est_card_y, est_col_w, est_card_h, C_CARD_BG, math.floor(8 * scale))
-        strokeRoundedRect(bb, ex, est_card_y, est_col_w, est_card_h, 1, C_BORDER, math.floor(8 * scale))
-        local max_col_w = est_col_w - est_pad_h * 2
-        local ey1 = est_card_y + est_pad_v
-        local ey2 = ey1 + micro_h + est_line_gap
-        drawTextFit(bb, ex + est_pad_h, ey1, micro_face, col.label, max_col_w, C_BLACK)
-        drawTextFit(bb, ex + est_pad_h, ey2, est_val_face, col.value, max_col_w, C_BLACK)
-    end
+    if est_card_y then drawCardRow(bb, cx, est_card_y, cw, scale, faces, heights, est_cols) end
 
     local note = {
         T("Tap a timeframe pill or swipe left/right to switch range  ·  Tap ✕ to close"),
@@ -2469,9 +2496,13 @@ function WPMLifetimeWidget:renderDashboard(bb, x, y)
 
     -- 2. The space below them: books on one tab, charts on the other
     local mid_y = top_y + kpi_h + section_gap
-    local tbl, _none, side, est_card_y, est_card_h
+    if d.kinds then
+        drawCardRow(bb, cx, mid_y, cw, scale, faces, heights, kindCards(d.kinds))
+        mid_y = mid_y + cardRowHeight(scale, heights) + section_gap
+    end
+    local tbl, _none, side, est_card_y
     if self.active_tab == 2 then
-        tbl, _none, side, est_card_y, est_card_h = layoutPanels(cx, cw, mid_y,
+        tbl, _none, side, est_card_y = layoutPanels(cx, cw, mid_y,
             bottom_limit, scale, heights, section_gap, -section_gap, math.floor(150 * scale))
         self:renderBooksTable(bb, cx, mid_y, cw, tbl.h, scale, faces, heights, d)
     else
@@ -2479,7 +2510,7 @@ function WPMLifetimeWidget:renderDashboard(bb, x, y)
             and T("ALL-TIME CIRCADIAN VELOCITY")
             or string.format(T("%s CIRCADIAN VELOCITY"), string.upper(tf_label))
         local chart, circ
-        chart, circ, side, est_card_y, est_card_h = layoutPanels(cx, cw, mid_y,
+        chart, circ, side, est_card_y = layoutPanels(cx, cw, mid_y,
             bottom_limit, scale, heights, section_gap,
             circadianHeight(scale, heights, 1), circadianHeight(scale, heights, 2))
         self:renderVelocityChart(bb, chart.x, chart.y, chart.w, chart.h, scale, faces, heights, d)
@@ -2488,7 +2519,7 @@ function WPMLifetimeWidget:renderDashboard(bb, x, y)
     end
 
     -- 3. Bottom cards, if there is room, and the note
-    self:renderFooterStrip(bb, cx, est_card_y, cw, bottom_limit, scale, faces, heights, est_card_h, d)
+    self:renderFooterStrip(bb, cx, est_card_y, cw, bottom_limit, scale, faces, heights, d)
 end
 
 function WPMLifetimeWidget:paintTo(bb, x, y)
@@ -3437,6 +3468,7 @@ function WPMTracker:queryLifetimeWindow(days)
     table.sort(books, function(a, b) return a.last_ts > b.last_ts end)
 
     return {
+        kinds = self:splitByKind(books),
         cutoff_day = cutoff_day,
         books_count = #books,
         total_words = total_words,
@@ -3456,6 +3488,34 @@ function WPMTracker:queryLifetimeWindow(days)
         slowest_book_wpm = slowest_book_wpm,
         fastest_book_wpm = fastest_book_wpm,
     }
+end
+
+-- Fiction and non-fiction apart. Shelfmark's plugin saves which is which, by file.
+-- Without it there is nothing to split, and this returns nil.
+function WPMTracker:splitByKind(books)
+    local kinds = G_reader_settings:readSetting("shelfmark_kinds")
+    if type(kinds) ~= "table" or next(kinds) == nil then return nil end
+    local split = {
+        fiction    = { words = 0, seconds = 0, books = 0 },
+        nonfiction = { words = 0, seconds = 0, books = 0 },
+        unsorted   = 0,
+    }
+    for _i, bk in ipairs(books) do
+        local kind = kinds[bk.book_key]
+        if kind == "fiction" or kind == "nonfiction" then
+            local g = split[kind]
+            g.words = g.words + bk.words
+            g.seconds = g.seconds + bk.seconds
+            g.books = g.books + 1
+        else
+            split.unsorted = split.unsorted + 1
+        end
+    end
+    for _i, g in ipairs({ split.fiction, split.nonfiction }) do
+        -- A few pages say little about a whole kind of book. Shelfmark waits for ten minutes too.
+        if g.seconds >= 600 then g.wpm_agg = round((g.words / g.seconds) * 60) end
+    end
+    return split
 end
 
 function WPMTracker:getLifetimeStats(force_refresh)

@@ -187,4 +187,17 @@ test("automatic cutoffs always leave out very slow pages", function()
     w:setAutoCutoffs(true)
     eq(w.min_wpm, 50)
 end)
+test("lifetime speed is split into fiction and non-fiction, by what Shelfmark said", function()
+    local function bk(key, words, minutes) return { book_key = key, words = words, seconds = minutes * 60 } end
+    local books = { bk("/a", 3000, 10), bk("/b", 9000, 50), bk("/c", 1000, 5), bk("/d", 500, 20) }
+    local s = book{ settings = { shelfmark_kinds = { ["/a"] = "fiction", ["/b"] = "fiction", ["/c"] = "nonfiction" } } }:splitByKind(books)
+    -- All the words over all the time, not the average of 300 and 180
+    eq({ s.fiction.wpm_agg, s.fiction.books, s.fiction.seconds }, { 200, 2, 3600 })
+    eq({ s.nonfiction.books, s.nonfiction.wpm_agg }, { 1, nil })
+    eq(s.unsorted, 1)
+end)
+test("without Shelfmark there is no split", function()
+    eq(book():splitByKind({}), nil)
+    eq(book{ settings = { shelfmark_kinds = {} } }:splitByKind({}), nil)
+end)
 T.realTime()
